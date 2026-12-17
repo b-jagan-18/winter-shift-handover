@@ -1,0 +1,16 @@
+[
+  {"location_id": "north-entrance", "name": "North Entrance",
+   "aliases": ["north doors", "north door", "entrance by the library", "library entrance", "north gate steps"]},
+  {"location_id": "south-entrance", "name": "South Entrance",
+   "aliases": ["south doors", "south door", "entrance by the hostel"]},
+  {"location_id": "mess-ramp", "name": "Mess Ramp",
+   "aliases": ["ramp near the mess", "dining hall ramp", "mess walkway"]},
+  {"location_id": "hostel-b-geysers", "name": "Hostel B Geysers",
+   "aliases": ["hostel b bathroom", "hostel b hot water", "block b geyser"]},
+  {"location_id": "loading-area", "name": "Loading Area",
+   "aliases": ["loading bay", "behind the cafeteria", "delivery dock", "loading dock"]},
+  {"location_id": "main-walkway", "name": "Main Walkway",
+   "aliases": ["central walkway", "path to the academic block", "academic block path"]},
+  {"location_id": "store-room", "name": "Maintenance Store Room",
+   "aliases": ["store room", "supply room", "salt store"]}
+]

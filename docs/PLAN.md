@@ -1,0 +1,119 @@
+# Winter Shift Handover: build plan
+
+## Deadline (checked on the site, 17 Dec 2026)
+
+| | |
+|---|---|
+| Clock started | Thu 17 Dec, 8:00 AM IST |
+| Form closes | **Sun 20 Dec, midnight IST** ("Thursday 8 AM to Sunday midnight"; rules page last updated 16 Dec) |
+| Our own target | **Everything submitted by Sun 20 Dec, 8:00 AM IST**; the 16 hours after that are buffer only |
+
+Submission = public repo + YouTube demo video **under 3 minutes** (public or unlisted, checked signed out) + short writeup (problem, build, where AWS fits, AI coding tools used). Judges see only these: no live demo. Every feature must appear in the video. Repo history must start after 8 AM 17 Dec (this repo's first commit is on 17 Dec).
+
+Judging: idea and impact · built on AWS · design and usability · execution ("one feature that runs beats five that almost do") · the video.
+
+## Two risks to manage in the pitch
+
+1. **Theme fit.** Shift handover is a year-round problem, so the winter link must be obvious: the issue types are all winter ones (ice, frost, fog, heaters and geysers, frozen pipes, salt and sand supplies), the demo campus is a fictional hill campus in winter, and the video opens on an icy entrance at 6 AM. Say "winter" in the first 10 seconds and the first line of the writeup.
+2. **Overlap.** Beacon Night Shift (First Commit winner) is a voice on-call agent. Our difference: shared, persistent memory of *physical winter conditions* across crews, with human-confirmed records and cited answers, not an on-call assistant. Keep "on-call" and "paging" language out.
+
+## Scope
+
+**Core loop (must work in the video):**
+1. Report a condition in plain text.
+2. Agent drafts a structured record; the worker reviews and confirms (nothing saved before that).
+3. Fuzzy place names ("north doors", "entrance by the library") are matched; uncertain matches are shown as choices, never merged silently.
+4. Issue timeline (append-only) and open / monitoring / resolved status.
+5. Start-of-shift handover: unresolved first (by priority, repeats boosted), recent changes, earlier history, suggested checks.
+6. Ask questions; answers come only from saved reports and show them. No record = "I don't have a saved report about that."
+
+**Stretch, only after the core loop is deployed:** AgentCore Memory for learned place names and crew phrasing, voice input, mobile layout polish, location map, end-of-shift auto summary.
+
+## Architecture
+
+```
+Browser (static site: frontend/)  --HTTPS-->  API Gateway HTTP API  -->  Lambda (backend/src/wsh)
+                                                                          |-- DynamoDB (issues, append-only updates, idempotency keys)
+                                                                          |-- Bedrock Converse (draft, handover summary, answers)
+                                                                          `-- AgentCore Memory (stretch: learned aliases and context)
+```
+
+- `wsh.service` holds all rules; `wsh.api` only routes. The rule-based agent (`RuleBasedLLM`) runs tests, the offline demo, and is the automatic fallback when Bedrock fails.
+- Records are the source of truth. The model only drafts; only explicit worker actions change status.
+- Grounding: the model may cite only update IDs that retrieval gave it; anything else is dropped, and an answer with no valid citation is replaced by "I don't know".
+
+## Project structure
+
+```
+backend/src/wsh/        api.py (Lambda handler, routes) · service.py (core logic) · llm.py (Bedrock + rules)
+                        locations.py (place matching) · store.py (memory + DynamoDB) · models.py · seed.py
+backend/src/wsh/data/   locations.json (fictional campus) · scenario.json (demo story)
+backend/tests/          pytest: locations, service, API, DynamoDB (moto)
+frontend/               index.html · app.js · style.css · config.js (API URL)
+infra/template.yaml     SAM: HttpApi + Lambda + DynamoDB + Bedrock permission
+scripts/local_server.py run everything locally, no AWS needed
+docs/PLAN.md            this file
+```
+
+## API
+
+| Method and path | Purpose |
+|---|---|
+| GET /locations | known places and aliases |
+| POST /reports/draft `{text}` | draft only, saves nothing |
+| POST /updates `{request_id, location_id, category, observation, status, issue_id?, ...}` | confirm and save |
+| GET /issues?status= | list |
+| GET /issues/{id} | issue + timeline |
+| POST /issues/{id}/status `{status, note, request_id}` | mark checked / resolved / reopen |
+| POST /handover `{hours or since}` | next-shift handover |
+| POST /ask `{question}` | grounded answer + sources |
+
+## Tests and edge cases
+
+Run: `cd backend && ../.venv/Scripts/python -m pytest -q` (53 passing on 17 Dec).
+
+Covered now:
+- Place matching: exact alias, case and punctuation, two places in one report (ambiguous), typo (candidate only, never auto-matched), unknown place, "north door" inside "north doors".
+- Drafting: fields extracted; nothing saved; links to the open issue at the same place; unknown place asks for location; resolved issue of same kind offered as "reopen"; empty, whitespace, non-string and over-2,000-character text rejected; prompt injection in report text changes no record.
+- Saving: new issue; append without overwriting history; double submit with the same request_id saves once; linked issue with a different place rejected; unknown issue 404; bad location, category, status, empty observation, missing request_id rejected; reopening keeps full history.
+- Status: resolving twice gives 409; bad status 400; unknown issue 404.
+- Handover: resolved excluded; repeat slippery issue first; "treated but back again" and "supplies low" checks; time window splits recent vs history; empty handover invents nothing; bad `since` rejected.
+- Questions: cited sources; "still open near the loading bay"; no records gives "I don't know"; a model citing an ID it was not given is rejected.
+- HTTP: full loop, 400/404/409/204 codes, invalid JSON body, `hours` out of range.
+- Bedrock: throttling or error falls back to rules (and the UI says so); junk category or status from the model is cleaned.
+- DynamoDB (moto): seed, query open via GSI, status change, idempotency, ask.
+
+To add (Fri/Sat):
+- Bedrock prompts on 15 real-sounding reports (Hindi-English mix, no punctuation, two issues in one report, times like "half past six").
+- Concurrency: two workers update the same issue at once (conditional write on `updated_at`).
+- Very long history (100+ updates on one issue) handover stays readable (cap history to latest 3 per issue: done).
+- Timezone: times stored UTC, shown IST; a shift crossing midnight.
+- Frontend: API down shows a clear message; double-clicking Confirm sends one request_id; HTML in report text is escaped (done with `esc`).
+- Load: 200 issues; handover under 3 s.
+
+## Schedule (3 people: A backend and AI, B frontend and UX, C quality, demo and story)
+
+| When | A: backend and AI | B: frontend | C: quality, demo, story | Check |
+|---|---|---|---|---|
+| Thu 17 (today) | Skeleton, core logic, tests (done). Install AWS CLI + SAM, enable a Bedrock model, `sam deploy` once | Read the UI code, pick colours/branding, mobile layout | Write 15 realistic winter reports for prompt tests; storyboard the video | Deployed API returns `/locations` |
+| Fri 18 | Bedrock live: tune prompts on C's reports; conditional writes; AgentCore Memory for learned aliases (stretch, behind a flag) | Host frontend (Amplify Hosting or S3 + CloudFront); polish review form and timeline; voice input via browser speech (stretch) | Add Fri test cases; run the demo script end to end on the deployed URL | Full loop works on AWS |
+| Sat 19 | Fix bugs from C; logs and alarms; cost check | Final UI polish; empty and error states | Feature freeze 6 PM. Record the video Sat evening; draft writeup and README | Video rough cut done |
+| Sun 20, by 8 AM | Final deploy, reseed demo data | Screenshot for README | Upload video (unlisted), check signed out; submit the form | **Submitted by 8 AM** |
+| Sun 20, 8 AM to midnight | Buffer only: fix only if something is broken | | | Form closes at midnight |
+
+## Launch (deploy) steps
+
+1. Install AWS CLI v2 and AWS SAM CLI; `aws configure` with the team account (budget alarm on first).
+2. Bedrock console (us-east-1): enable access to the model in `ModelId` (default `amazon.nova-lite-v1:0`; any Converse-capable model works).
+3. `sam build -t infra/template.yaml && sam deploy --guided` (stack `winter-shift-handover`, region ap-south-1). Note the `ApiUrl` output.
+4. Seed demo data: `cd backend/src && TABLE_NAME=<TableName output> python -m wsh.seed`.
+5. Put the `ApiUrl` in `frontend/config.js`, host `frontend/` (Amplify Hosting manual deploy of a zip, or S3 + CloudFront), then redeploy with `AllowedOrigin` set to that URL.
+6. Smoke test on the live URL: handover, report, confirm, resolve, ask.
+
+## Video (under 3:00)
+
+0:00 icy north entrance at 6 AM, crew changing, nobody knows it was salted twice · 0:20 who it is for (campus maintenance crews; also event crews, warehouses) · 0:40 live: report, review the draft (fuzzy place name matched, asks to confirm), save · 1:20 next shift: handover shows the repeat issue first, with history and suggested checks · 1:50 ask "Has this entrance been reported before?", answer with sources; ask something with no record, it says it doesn't know · 2:15 AWS: architecture, Lambda logs, DynamoDB items, Bedrock · 2:45 close.
+
+## Writeup checklist
+
+Problem (winter conditions lose context between shifts) · who and why this season · the build · where AWS fits (API Gateway, Lambda, DynamoDB, Bedrock, AgentCore Memory if done) · what is real vs demo data · AI coding tools used: Claude Code (Claude), plus anything else the team uses.

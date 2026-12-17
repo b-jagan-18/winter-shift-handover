@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Winter Shift Handover</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Winter Shift Handover</h1>
+      <p class="sub">Pine Ridge Campus maintenance · fictional demo data</p>
+    </div>
+    <label class="who">You are <input id="author" value="Incoming crew" maxlength="80"></label>
+  </header>
+
+  <nav>
+    <button data-tab="handover" class="active">Start of shift</button>
+    <button data-tab="report">Report a condition</button>
+    <button data-tab="issues">All issues</button>
+    <button data-tab="ask">Ask the agent</button>
+  </nav>
+
+  <main>
+    <section id="handover" class="tab active">
+      <div class="row">
+        <h2>Handover</h2>
+        <label>Last <select id="hours"><option>8</option><option selected>12</option><option>24</option></select> hours</label>
+        <button id="make-handover" class="primary">Generate handover</button>
+      </div>
+      <div id="handover-out" class="muted">Press "Generate handover" to see what the last shift left for you.</div>
+    </section>
+
+    <section id="report" class="tab">
+      <h2>Report a condition</h2>
+      <p class="muted">Write what you saw and what you did. The agent drafts a record; nothing is saved until you confirm it.</p>
+      <textarea id="report-text" rows="4" maxlength="2000"
+        placeholder="North entrance is icy again. We salted it around 6:30, but it was slippery by the end of the shift. Salt supplies are low."></textarea>
+      <button id="draft" class="primary">Draft record</button>
+      <form id="review" hidden>
+        <h3>Check the draft</h3>
+        <div id="review-notes"></div>
+        <label>Location <select id="f-location" required></select></label>
+        <label>Add to <select id="f-issue"></select></label>
+        <label>Type <select id="f-category"></select></label>
+        <label>What you saw <input id="f-observation" required maxlength="300"></label>
+        <label>Action taken <input id="f-action" maxlength="300"></label>
+        <label>Time of action <input id="f-time" maxlength="40"></label>
+        <label>Still a concern <input id="f-concern" maxlength="300"></label>
+        <label>Status after this <select id="f-status">
+          <option value="open">Open: needs attention</option>
+          <option value="monitoring">Monitoring: treated, keep an eye on it</option>
+          <option value="resolved">Resolved</option>
+        </select></label>
+        <div class="row"><button type="submit" class="primary">Confirm and save</button>
+          <button type="button" id="discard">Discard</button></div>
+      </form>
+    </section>
+
+    <section id="issues" class="tab">
+      <div class="row"><h2>Issues</h2>
+        <select id="issue-filter"><option value="">All</option><option value="open">Open</option>
+          <option value="monitoring">Monitoring</option><option value="resolved">Resolved</option></select></div>
+      <div id="issue-list"></div>
+    </section>
+
+    <section id="ask" class="tab">
+      <h2>Ask the agent</h2>
+      <p class="muted">Answers come only from saved reports, with the reports shown.</p>
+      <div class="row"><input id="question" maxlength="2000" placeholder="What's still open near the loading area?">
+        <button id="ask-btn" class="primary">Ask</button></div>
+      <div id="answer"></div>
+    </section>
+  </main>
+
+  <dialog id="issue-dialog"><div id="issue-detail"></div>
+    <form method="dialog"><button>Close</button></form></dialog>
+  <div id="toast" role="status"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

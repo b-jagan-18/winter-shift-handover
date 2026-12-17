@@ -1,0 +1,107 @@
+"""Match the words a worker uses ("north doors", "entrance by the library") to a known place.
+
+The rule: an exact alias match is trusted; anything fuzzy is only a *candidate*
+that the worker must confirm. The agent never silently merges places.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Location:
+    location_id: str
+    name: str
+    aliases: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"location_id": self.location_id, "name": self.name, "aliases": self.aliases}
+
+
+@dataclass
+class Resolution:
+    status: str  # matched | ambiguous | unknown
+    candidates: list[dict]  # [{location_id, name, score, matched}]
+
+    @property
+    def location_id(self) -> str | None:
+        return self.candidates[0]["location_id"] if self.status == "matched" else None
+
+    def to_dict(self) -> dict:
+        return {"status": self.status, "candidates": self.candidates, "location_id": self.location_id}
+
+
+def normalize(text: str) -> str:
+    text = text.lower()
+    text = re.sub(r"[^a-z0-9 ]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class LocationDirectory:
+    def __init__(self, locations: list[Location]):
+        self.locations = locations
+        self._by_id = {loc.location_id: loc for loc in locations}
+
+    def get(self, location_id: str) -> Location | None:
+        return self._by_id.get(location_id)
+
+    def name_of(self, location_id: str) -> str:
+        loc = self.get(location_id)
+        return loc.name if loc else location_id
+
+    def resolve(self, text: str, fuzzy_cutoff: float = 0.8) -> Resolution:
+        norm = f" {normalize(text)} "
+        exact: dict[str, dict] = {}
+        for loc in self.locations:
+            for phrase in [loc.name, *loc.aliases]:
+                p = normalize(phrase)
+                if p and f" {p} " in norm:
+                    best = exact.get(loc.location_id)
+                    if not best or len(p) > len(best["matched"]):
+                        exact[loc.location_id] = {
+                            "location_id": loc.location_id,
+                            "name": loc.name,
+                            "score": 1.0,
+                            "matched": phrase,
+                        }
+        if exact:
+            # Drop a place whose matched phrase is inside a longer phrase matched
+            # for another place ("entrance" vs "north entrance").
+            items = list(exact.values())
+            items = [
+                a for a in items
+                if not any(
+                    b is not a and normalize(a["matched"]) in normalize(b["matched"])
+                    and len(b["matched"]) > len(a["matched"])
+                    for b in items
+                )
+            ]
+            if len(items) == 1:
+                return Resolution("matched", items)
+            return Resolution("ambiguous", sorted(items, key=lambda c: c["name"]))
+
+        # Fuzzy: compare every word window of the text with each alias.
+        words = normalize(text).split()
+        scored: dict[str, dict] = {}
+        for loc in self.locations:
+            for phrase in [loc.name, *loc.aliases]:
+                p = normalize(phrase)
+                n = len(p.split())
+                for i in range(max(1, len(words) - n + 1)):
+                    window = " ".join(words[i:i + n])
+                    score = difflib.SequenceMatcher(None, window, p).ratio()
+                    if score >= fuzzy_cutoff:
+                        prev = scored.get(loc.location_id)
+                        if not prev or score > prev["score"]:
+                            scored[loc.location_id] = {
+                                "location_id": loc.location_id,
+                                "name": loc.name,
+                                "score": round(score, 2),
+                                "matched": window,
+                            }
+        if scored:
+            # Fuzzy is never trusted on its own: always ask the worker.
+            return Resolution("ambiguous", sorted(scored.values(), key=lambda c: -c["score"]))
+        return Resolution("unknown", [])
