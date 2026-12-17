@@ -91,14 +91,22 @@ To add (Fri/Sat):
 - Frontend: API down shows a clear message; double-clicking Confirm sends one request_id; HTML in report text is escaped (done with `esc`).
 - Load: 200 issues; handover under 3 s.
 
-## Schedule (3 people: A backend and AI, B frontend and UX, C quality, demo and story)
+## Team split
 
-| When | A: backend and AI | B: frontend | C: quality, demo, story | Check |
+- **Builder (repo owner): all code.** Backend, AI prompts, frontend, AWS deployment, bug fixes. The only person who changes code, so nothing conflicts.
+- **Tester: quality and demo data.** Writes realistic reports, tries every edge case on the deployed app, files each bug as a GitHub issue (steps, what happened, what should happen, screenshot). Owns `docs/test-reports.md` and the demo scenario script.
+- **Storyteller: video, writeup and submission.** Storyboard, screen recording, voice-over, editing, the writeup, README screenshots, the submission form and the signed-out link check.
+
+Teammates commit their own files (test reports, writeup, screenshots) from their own GitHub accounts, so the repo shows all three working during the event. Add both as collaborators on the repo.
+
+## Schedule
+
+| When | Builder | Tester | Storyteller | Check |
 |---|---|---|---|---|
-| Thu 17 (today) | Skeleton, core logic, tests (done). Install AWS CLI + SAM, enable a Bedrock model, `sam deploy` once | Read the UI code, pick colours/branding, mobile layout | Write 15 realistic winter reports for prompt tests; storyboard the video | Deployed API returns `/locations` |
-| Fri 18 | Bedrock live: tune prompts on C's reports; conditional writes; AgentCore Memory for learned aliases (stretch, behind a flag) | Host frontend (Amplify Hosting or S3 + CloudFront); polish review form and timeline; voice input via browser speech (stretch) | Add Fri test cases; run the demo script end to end on the deployed URL | Full loop works on AWS |
-| Sat 19 | Fix bugs from C; logs and alarms; cost check | Final UI polish; empty and error states | Feature freeze 6 PM. Record the video Sat evening; draft writeup and README | Video rough cut done |
-| Sun 20, by 8 AM | Final deploy, reseed demo data | Screenshot for README | Upload video (unlisted), check signed out; submit the form | **Submitted by 8 AM** |
+| Thu 17 (today) | Skeleton, core logic, tests (done). Install AWS CLI + SAM, enable a Bedrock model, `sam deploy` once | Run the app locally; write 15 realistic winter reports (mixed Hindi-English, no punctuation, two issues in one, vague times) in `docs/test-reports.md` | Storyboard the video from the script below; collect winter b-roll you own (an icy or foggy path, a crew changing over) | Deployed API returns `/locations` |
+| Fri 18 | Bedrock live; tune prompts on the tester's reports; host the frontend; conditional writes; AgentCore Memory (stretch) | Test every edge case in the list above on the deployed URL; file bugs as issues | Draft the writeup (problem, who and why this winter, build, where AWS fits, AI tools used); record a practice run | Full loop works on AWS |
+| Sat 19 | Fix the tester's bugs; empty and error states; cost check. **Feature freeze 6 PM** | Retest fixed bugs; run the demo script twice in a row without errors | Record the final video after 6 PM; edit to under 3:00 | Video rough cut done |
+| Sun 20, by 8 AM | Final deploy, reseed demo data, README screenshot | Final smoke test on the live URL | Upload video (unlisted), open it signed out, submit the form | **Submitted by 8 AM** |
 | Sun 20, 8 AM to midnight | Buffer only: fix only if something is broken | | | Form closes at midnight |
 
 ## Launch (deploy) steps
