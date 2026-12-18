@@ -5,13 +5,18 @@ DynamoDB single table:
   PK=ISSUE#<id>  SK=META                      -> issue record (GSI1PK=STATUS#<status>, GSI1SK=updated_at)
   PK=ISSUE#<id>  SK=UPDATE#<created_at>#<id>  -> one history entry
   PK=REQ#<request_id> SK=REQ                  -> idempotency marker for double submits
+
+Issue writes use optimistic locking: put_issue() succeeds only if the stored
+version still equals issue.version (or the issue is new when version is 0), then
+stores version + 1. Otherwise it raises StaleWrite and nothing is written.
 """
 from __future__ import annotations
 
 import os
+import threading
 from typing import Protocol
 
-from .models import Issue, Update
+from .models import Issue, StaleWrite, Update
 
 
 class Store(Protocol):
@@ -22,6 +27,7 @@ class Store(Protocol):
     def list_updates(self, issue_id: str) -> list[Update]: ...
     def remember_request(self, request_id: str, result: dict) -> bool: ...
     def recall_request(self, request_id: str) -> dict | None: ...
+    def clear(self) -> int: ...
 
 
 class InMemoryStore:
@@ -29,9 +35,16 @@ class InMemoryStore:
         self.issues: dict[str, Issue] = {}
         self.updates: dict[str, list[Update]] = {}
         self.requests: dict[str, dict] = {}
+        self._lock = threading.Lock()
 
     def put_issue(self, issue: Issue) -> None:
-        self.issues[issue.issue_id] = Issue.from_dict(issue.to_dict())
+        with self._lock:
+            current = self.issues.get(issue.issue_id)
+            stored_version = current.version if current else 0
+            if stored_version != issue.version:
+                raise StaleWrite(f"issue {issue.issue_id} changed (have v{issue.version}, stored v{stored_version})")
+            issue.version += 1
+            self.issues[issue.issue_id] = Issue.from_dict(issue.to_dict())
 
     def get_issue(self, issue_id: str) -> Issue | None:
         i = self.issues.get(issue_id)
@@ -58,6 +71,11 @@ class InMemoryStore:
     def recall_request(self, request_id: str) -> dict | None:
         return self.requests.get(request_id)
 
+    def clear(self) -> int:
+        n = len(self.issues) + sum(len(u) for u in self.updates.values()) + len(self.requests)
+        self.issues, self.updates, self.requests = {}, {}, {}
+        return n
+
 
 class DynamoStore:
     def __init__(self, table_name: str | None = None, client=None):
@@ -66,15 +84,28 @@ class DynamoStore:
         self.table = (client or boto3.resource("dynamodb")).Table(table_name or os.environ["TABLE_NAME"])
 
     def put_issue(self, issue: Issue) -> None:
-        item = issue.to_dict()
+        from botocore.exceptions import ClientError
+
+        expected = issue.version
+        item = {**issue.to_dict(), "version": expected + 1}
         item.update(
             PK=f"ISSUE#{issue.issue_id}", SK="META",
             GSI1PK=f"STATUS#{issue.status}", GSI1SK=issue.updated_at,
         )
-        self.table.put_item(Item=item)
+        if expected == 0:
+            cond = {"ConditionExpression": "attribute_not_exists(PK)"}
+        else:
+            cond = {"ConditionExpression": "version = :v", "ExpressionAttributeValues": {":v": expected}}
+        try:
+            self.table.put_item(Item=item, **cond)
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise StaleWrite(f"issue {issue.issue_id} changed since it was read") from e
+            raise
+        issue.version = expected + 1
 
     def get_issue(self, issue_id: str) -> Issue | None:
-        item = self.table.get_item(Key={"PK": f"ISSUE#{issue_id}", "SK": "META"}).get("Item")
+        item = self.table.get_item(Key={"PK": f"ISSUE#{issue_id}", "SK": "META"}, ConsistentRead=True).get("Item")
         return Issue.from_dict(item) if item else None
 
     def list_issues(self, status: str | None = None) -> list[Issue]:
@@ -105,10 +136,15 @@ class DynamoStore:
     def list_updates(self, issue_id: str) -> list[Update]:
         from boto3.dynamodb.conditions import Key
 
-        page = self.table.query(
-            KeyConditionExpression=Key("PK").eq(f"ISSUE#{issue_id}") & Key("SK").begins_with("UPDATE#")
-        )
-        return [Update.from_dict(i) for i in page.get("Items", [])]
+        kwargs = {"KeyConditionExpression": Key("PK").eq(f"ISSUE#{issue_id}") & Key("SK").begins_with("UPDATE#")}
+        items: list[dict] = []
+        while True:
+            page = self.table.query(**kwargs)
+            items.extend(page.get("Items", []))
+            if "LastEvaluatedKey" not in page:
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return [Update.from_dict(i) for i in items]
 
     def remember_request(self, request_id: str, result: dict) -> bool:
         from botocore.exceptions import ClientError
@@ -127,3 +163,18 @@ class DynamoStore:
     def recall_request(self, request_id: str) -> dict | None:
         item = self.table.get_item(Key={"PK": f"REQ#{request_id}", "SK": "REQ"}).get("Item")
         return item["result"] if item else None
+
+    def clear(self) -> int:
+        """Delete every item in the table (demo reset only)."""
+        n = 0
+        kwargs = {"ProjectionExpression": "PK, SK"}
+        with self.table.batch_writer() as batch:
+            while True:
+                page = self.table.scan(**kwargs)
+                for item in page.get("Items", []):
+                    batch.delete_item(Key={"PK": item["PK"], "SK": item["SK"]})
+                    n += 1
+                if "LastEvaluatedKey" not in page:
+                    break
+                kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return n

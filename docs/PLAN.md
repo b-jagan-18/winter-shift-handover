@@ -85,7 +85,7 @@ Covered now:
 
 To add (Fri/Sat):
 - Bedrock prompts on 15 real-sounding reports (Hindi-English mix, no punctuation, two issues in one report, times like "half past six").
-- Concurrency: two workers update the same issue at once (conditional write on `updated_at`).
+- Concurrency (done 18 Dec): optimistic locking with a version number and automatic retry; tested with simulated races, 12 threads, DynamoDB conditional writes (moto), and 6 simultaneous requests against the live API.
 - Very long history (100+ updates on one issue) handover stays readable (cap history to latest 3 per issue: done).
 - Timezone: times stored UTC, shown IST; a shift crossing midnight.
 - Frontend: API down shows a clear message; double-clicking Confirm sends one request_id; HTML in report text is escaped (done with `esc`).
@@ -113,8 +113,8 @@ Teammates commit their own files (test reports, writeup, screenshots) from their
 
 1. Install AWS CLI v2 and AWS SAM CLI; `aws configure` with the team account (budget alarm on first).
 2. Bedrock console (us-east-1): enable access to the model in `ModelId` (default `amazon.nova-lite-v1:0`; any Converse-capable model works).
-3. `sam build -t infra/template.yaml` then `sam deploy --stack-name winter-shift-handover --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM`. **Deployed 18 Dec: ApiUrl https://84vfkh4jib.execute-api.ap-south-1.amazonaws.com**
-4. Seed demo data: `cd backend/src && TABLE_NAME=<TableName output> python -m wsh.seed`.
+3. Deploy the backend: `.\scripts\deploy_backend.ps1` (builds in %TEMP%, because OneDrive locks the in-folder build directory). **Deployed 18 Dec: ApiUrl https://84vfkh4jib.execute-api.ap-south-1.amazonaws.com**
+4. Load or reset demo data: `.\scripts\reset_demo.ps1` (deletes everything in the table and reloads the demo story; asks for confirmation). Run it before every video take.
 5. Put the `ApiUrl` in `frontend/config.js`, host `frontend/` (Amplify Hosting manual deploy of a zip, or S3 + CloudFront), then redeploy with `AllowedOrigin` set to that URL.
 6. Smoke test on the live URL: handover, report, confirm, resolve, ask.
 

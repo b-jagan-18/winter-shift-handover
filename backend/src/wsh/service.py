@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from .locations import LocationDirectory
 from .models import (
-    CATEGORIES, MAX_TEXT, STATUSES, Conflict, Issue, NotFound, Update, ValidationError, now_iso,
+    CATEGORIES, MAX_TEXT, STATUSES, Conflict, Issue, NotFound, StaleWrite, Update, ValidationError, now_iso,
 )
 
 STOPWORDS = set(
@@ -33,6 +33,16 @@ def _clean_text(text, field="text") -> str:
 def _parse_time(value: str) -> datetime:
     dt = datetime.fromisoformat(value)
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _stamp_after(previous: str) -> str:
+    """Now, but strictly later than the issue's last change, so the timeline order always
+    matches the order in which changes were actually saved (even after a retry)."""
+    ts = datetime.now(timezone.utc)
+    prev = _parse_time(previous)
+    if ts <= prev:
+        ts = prev + timedelta(microseconds=1)
+    return ts.isoformat(timespec="microseconds")
 
 
 class HandoverService:
@@ -99,34 +109,57 @@ class HandoverService:
         author = _clean_text(payload.get("author") or "anonymous", "author")[:80]
 
         issue_id = payload.get("issue_id")
-        if issue_id:
-            issue = self.store.get_issue(issue_id)
-            if not issue:
-                raise NotFound(f"issue {issue_id} not found")
-            if issue.location_id != location_id:
-                raise ValidationError("this update's location does not match the linked issue")
-        else:
-            issue = Issue(location_id=location_id, category=category,
-                          title=payload.get("title") or observation[:80])
+        new_issue = None
+        if not issue_id:
+            new_issue = Issue(location_id=location_id, category=category,
+                              title=payload.get("title") or observation[:80])
 
         update = Update(
-            issue_id=issue.issue_id, kind="report", observation=observation, author=author,
+            issue_id=issue_id or new_issue.issue_id, kind="report", observation=observation, author=author,
             action_taken=(payload.get("action_taken") or "")[:300],
             action_time=(payload.get("action_time") or "")[:40],
             remaining_concern=(payload.get("remaining_concern") or "")[:300],
             status_after=status, source_text=(payload.get("source_text") or "")[:MAX_TEXT],
         )
-        issue.status = status
-        issue.report_count += 1
-        issue.updated_at = update.created_at
-        if update.action_taken:
-            issue.last_action = update.action_taken
-        issue.last_concern = update.remaining_concern
-        self.store.put_issue(issue)
+
+        def load() -> Issue:
+            if new_issue:
+                return new_issue
+            issue = self.store.get_issue(issue_id)
+            if not issue:
+                raise NotFound(f"issue {issue_id} not found")
+            if issue.location_id != location_id:
+                raise ValidationError("this update's location does not match the linked issue")
+            return issue
+
+        def apply(issue: Issue) -> None:
+            update.created_at = _stamp_after(issue.updated_at)
+            issue.status = status
+            issue.report_count += 1
+            issue.updated_at = update.created_at
+            if update.action_taken:
+                issue.last_action = update.action_taken
+            issue.last_concern = update.remaining_concern
+
+        issue = self._write_with_retry(load, apply)
         self.store.add_update(update)
         result = {"issue": issue.to_dict(), "update": update.to_dict()}
         self.store.remember_request(request_id, result)
         return result
+
+    def _write_with_retry(self, load, apply, attempts: int = 5) -> Issue:
+        """Read, change and save an issue; if another worker saved it in between, start again from
+        their version so both changes are kept. Each update is a separate history entry, so a retry
+        never loses anyone's report."""
+        for _ in range(attempts):
+            issue = load()
+            apply(issue)
+            try:
+                self.store.put_issue(issue)
+                return issue
+            except StaleWrite:
+                continue
+        raise Conflict("this issue is being updated by someone else right now; try again")
 
     def set_status(self, issue_id: str, payload: dict) -> dict:
         request_id = payload.get("request_id")
@@ -137,17 +170,24 @@ class HandoverService:
         status = payload.get("status")
         if status not in STATUSES:
             raise ValidationError(f"status must be one of {', '.join(STATUSES)}")
-        issue = self.store.get_issue(issue_id)
-        if not issue:
-            raise NotFound(f"issue {issue_id} not found")
-        if issue.status == status:
-            raise Conflict(f"issue is already {status}")
         note = (payload.get("note") or "").strip()[:MAX_TEXT] or f"Marked {status}"
         update = Update(issue_id=issue_id, kind="status", observation=note,
                         author=(payload.get("author") or "anonymous")[:80], status_after=status)
-        issue.status = status
-        issue.updated_at = update.created_at
-        self.store.put_issue(issue)
+
+        def load() -> Issue:
+            issue = self.store.get_issue(issue_id)
+            if not issue:
+                raise NotFound(f"issue {issue_id} not found")
+            if issue.status == status:  # also catches a teammate who did it a moment earlier
+                raise Conflict(f"issue is already {status}")
+            return issue
+
+        def apply(issue: Issue) -> None:
+            update.created_at = _stamp_after(issue.updated_at)
+            issue.status = status
+            issue.updated_at = update.created_at
+
+        issue = self._write_with_retry(load, apply)
         self.store.add_update(update)
         result = {"issue": issue.to_dict(), "update": update.to_dict()}
         if request_id:

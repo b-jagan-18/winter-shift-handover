@@ -75,6 +75,7 @@ class Issue:
     report_count: int = 0  # how many times the condition was reported
     last_action: str = ""
     last_concern: str = ""
+    version: int = 0  # bumped on every write; 0 = never saved
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,8 +83,9 @@ class Issue:
     @classmethod
     def from_dict(cls, d: dict) -> "Issue":
         out = {k: d[k] for k in cls.__dataclass_fields__ if k in d}
-        if "report_count" in out:
-            out["report_count"] = int(out["report_count"])
+        for key in ("report_count", "version"):
+            if key in out:
+                out[key] = int(out[key])
         return cls(**out)
 
     @property
@@ -102,3 +104,7 @@ class NotFound(LookupError):
 
 class Conflict(ValueError):
     """HTTP 409, for example resolving an issue that is already resolved."""
+
+
+class StaleWrite(Conflict):
+    """Someone else changed the issue between our read and our write. The service retries."""
