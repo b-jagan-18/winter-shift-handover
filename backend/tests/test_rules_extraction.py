@@ -44,3 +44,15 @@ def test_mentions_and_two_concerns():
 def test_odd_input_never_crashes(text):
     out = rules.extract_report(text)
     assert set(out) >= {"category", "observation", "action_taken", "action_time", "remaining_concern", "suggested_status"}
+
+
+def test_rules_pass_the_realistic_eval_set():
+    """The same 15 messy, Hinglish, multi-issue and injection reports used to evaluate Bedrock."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("bedrock_eval", Path(__file__).resolve().parents[1] / "eval" / "bedrock_eval.py")
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+    failures = {text: ev.check(rules.extract_report(text), expect) for text, expect in ev.CASES}
+    assert {t: p for t, p in failures.items() if p} == {}

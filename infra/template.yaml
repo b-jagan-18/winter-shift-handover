@@ -5,11 +5,11 @@ Description: Winter Shift Handover - API, agent and issue store
 Parameters:
   ModelId:
     Type: String
-    Default: amazon.nova-lite-v1:0
-    Description: A Bedrock model enabled in your account (Converse API)
+    Default: apac.amazon.nova-lite-v1:0
+    Description: Bedrock model or inference profile (Converse API); the APAC profile runs in Mumbai
   BedrockRegion:
     Type: String
-    Default: us-east-1
+    Default: ap-south-1
   AllowedOrigin:
     Type: String
     Default: "*"

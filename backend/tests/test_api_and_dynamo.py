@@ -104,3 +104,33 @@ def test_dynamo_store_round_trip():
     assert ids["ne"] not in {i.issue_id for i in store.list_issues("open")}
     assert svc.set_status(ids["ne"], {"status": "resolved", "request_id": "q1"})["duplicate"] is True
     assert svc.ask("Has the north entrance been reported before?")["grounded"] is True
+
+
+def test_bedrock_circuit_breaker_skips_calls_after_failure():
+    calls = []
+
+    class Flaky:
+        def converse(self, **kw):
+            calls.append(1)
+            raise RuntimeError("Operation not allowed")
+
+    llm = BedrockLLM(model_id="x", client=Flaky(), cooldown_s=60)
+    for _ in range(5):
+        assert llm.extract_report("Mess ramp icy, sanded at 7:00")["fallback"] is True
+    assert len(calls) == 1  # only the first request waited on Bedrock
+
+    llm._down_until = 0  # cooldown over: tries Bedrock again
+    llm.extract_report("Mess ramp icy")
+    assert len(calls) == 2
+
+
+def test_bedrock_success_path_returns_model_json():
+    class Good:
+        def converse(self, **kw):
+            assert "Mess ramp" in kw["messages"][0]["content"][0]["text"]
+            text = ('{"category": "slippery_surface", "also_mentions": [], "observation": "Mess ramp icy", '
+                    '"action_taken": "Sanded", "action_time": "7:00", "remaining_concern": "", "suggested_status": "monitoring"}')
+            return {"output": {"message": {"content": [{"text": text}]}}}
+
+    out = BedrockLLM(model_id="x", client=Good()).extract_report("Mess ramp icy, sanded at 7:00")
+    assert out["action_taken"] == "Sanded" and "fallback" not in out

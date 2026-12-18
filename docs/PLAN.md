@@ -84,7 +84,7 @@ Covered now:
 - DynamoDB (moto): seed, query open via GSI, status change, idempotency, ask.
 
 To add (Fri/Sat):
-- Bedrock prompts on 15 real-sounding reports (Hindi-English mix, no punctuation, two issues in one report, times like "half past six").
+- Bedrock prompts on 15 real-sounding reports: eval set in `backend/eval/bedrock_eval.py` (Hindi-English, no punctuation, two issues in one, injection). Rule-based fallback scores 15/15 (locked into unit tests). Run `python ../eval/bedrock_eval.py` from `backend/src` once Bedrock is allowed (blocked by AWS account verification on 18 Dec; the app falls back automatically, with a 60 s circuit breaker).
 - Concurrency (done 18 Dec): optimistic locking with a version number and automatic retry; tested with simulated races, 12 threads, DynamoDB conditional writes (moto), and 6 simultaneous requests against the live API.
 - Very long history (100+ updates on one issue) handover stays readable (cap history to latest 3 per issue: done).
 - Timezone: times stored UTC, shown IST; a shift crossing midnight.
