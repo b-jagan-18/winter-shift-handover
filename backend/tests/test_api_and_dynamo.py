@@ -208,3 +208,38 @@ def test_backup_model_is_off_without_a_key(monkeypatch):
     monkeypatch.setenv("BACKUP_AI_KEY_PARAM", "/x/key")
     m = make_backup_model()
     assert m.name == "gemini" and m.key_param == "/x/key" and "generativelanguage.googleapis.com" in m.base_url
+
+
+def test_backup_tries_its_second_model_when_the_first_is_busy():
+    from wsh.llm import OpenAICompatibleModel
+
+    tried = []
+
+    def opener(req, timeout):
+        model = json.loads(req.data)["model"]
+        tried.append(model)
+        if model == "busy-model":
+            raise RuntimeError("HTTP Error 503: high demand")
+        return json.dumps({"choices": [{"message": {"content": '{"summary": "ok", "cites": []}'}}]}).encode()
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "busy-model, good-model", key="k", opener=opener)
+    assert m.complete("sys", "user") == {"summary": "ok", "cites": []}
+    assert tried == ["busy-model", "good-model"]
+
+
+def test_backup_model_list_defaults_in_code(monkeypatch):
+    from wsh.llm import DEFAULT_BACKUP_MODELS, make_backup_model
+
+    monkeypatch.setenv("BACKUP_AI_KEY", "k")
+    for value in ("default", ""):
+        monkeypatch.setenv("BACKUP_AI_MODEL", value)
+        assert make_backup_model().models == DEFAULT_BACKUP_MODELS.split(",")
+    monkeypatch.setenv("BACKUP_AI_MODEL", "my-model")
+    assert make_backup_model().models == ["my-model"]
+
+
+def test_ai_hinglish_time_is_normalised():
+    backup = _fake_backup({"category": "slippery_surface", "observation": "Mess ramp slippery", "action_taken": "Put salt",
+                           "action_time": "7 baje", "remaining_concern": "", "suggested_status": "open"}, [])
+    out = BedrockLLM(model_id="x", client=_Refused(), backup=backup).extract_report("mess ramp, 7 baje namak dala")
+    assert out["action_time"] == "7:00"

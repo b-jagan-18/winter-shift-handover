@@ -20,8 +20,8 @@ Parameters:
     Description: AgentCore Memory id from scripts/setup_agent_memory.py (empty = DynamoDB-only memory)
   BackupAiModel:
     Type: String
-    Default: gemini-2.5-flash
-    Description: Backup AI model (OpenAI-compatible API) used only when Bedrock refuses or fails
+    Default: default
+    Description: Backup AI models in order, comma-separated (OpenAI-compatible API), used only when Bedrock refuses or fails; "default" uses the list in wsh/llm.py
   BackupAiKeyParam:
     Type: String
     Default: /winter-shift-handover/backup-ai-key

@@ -11,5 +11,6 @@ sam build -t (Join-Path $root "infra\template.yaml") --build-dir $buildDir
 if ($LASTEXITCODE -ne 0) { throw "sam build failed" }
 sam deploy --template-file (Join-Path $buildDir "template.yaml") --stack-name winter-shift-handover `
     --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM `
-    --no-confirm-changeset --no-fail-on-empty-changeset
+    --no-confirm-changeset --no-fail-on-empty-changeset `
+    --parameter-overrides BackupAiModel=default  # SAM otherwise keeps a parameter's previous value
 if ($LASTEXITCODE -ne 0) { throw "sam deploy failed" }

@@ -71,7 +71,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-101 tests cover:
+104 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;
@@ -79,7 +79,7 @@ cd backend; ..\.venv\Scripts\python -m pytest -q
 - DynamoDB, using moto;
 - API errors and the Bedrock fallback.
 
-Separately, the 15-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (Bedrock) or `--rules` (the fallback).
+Separately, the 15-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (Bedrock, then the Gemini backup) or `--rules` (the fallback). Gemini scores 15/15; so do the rules.
 
 ## Deploy
 
