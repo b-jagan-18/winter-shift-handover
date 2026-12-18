@@ -211,3 +211,9 @@ def test_ask_drops_citations_it_did_not_retrieve(seeded):
 def test_ask_rejects_empty(svc):
     with pytest.raises(ValidationError):
         svc.ask("")
+
+
+def test_new_issue_title_has_no_trailing_full_stop(svc):
+    out = svc.confirm_update({"request_id": "t-1", "location_id": "mess-ramp", "category": "slippery_surface",
+                              "observation": "Heavy ice on the mess ramp.", "status": "open", "author": "Ravi"})
+    assert out["issue"]["title"] == "Heavy ice on the mess ramp"

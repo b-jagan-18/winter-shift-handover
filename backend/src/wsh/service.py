@@ -133,7 +133,7 @@ class HandoverService:
         new_issue = None
         if not issue_id:
             new_issue = Issue(location_id=location_id, category=category,
-                              title=payload.get("title") or observation[:80])
+                              title=(payload.get("title") or observation[:80]).rstrip(" .") or observation[:80])
 
         update = Update(
             issue_id=issue_id or new_issue.issue_id, kind="report", observation=observation, author=author,

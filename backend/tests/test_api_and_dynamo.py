@@ -243,3 +243,14 @@ def test_ai_hinglish_time_is_normalised():
                            "action_time": "7 baje", "remaining_concern": "", "suggested_status": "open"}, [])
     out = BedrockLLM(model_id="x", client=_Refused(), backup=backup).extract_report("mess ramp, 7 baje namak dala")
     assert out["action_time"] == "7:00"
+
+
+def test_answer_records_go_to_the_model_oldest_first():
+    calls = []
+    llm = BedrockLLM(model_id="x", client=_Refused(), backup=_fake_backup({"answer": "a", "cites": []}, calls))
+    recs = [{"update_id": f"upd_{n}", "created_at": t, "location_name": "Loading Area", "issue_title": "Fog",
+             "issue_status": "open", "observation": n, "status_after": "open"}
+            for n, t in [("newest", "2026-12-19T03:00:00+00:00"), ("oldest", "2026-12-18T01:00:00+00:00")]]
+    llm.answer("is the loading area safe?", recs)
+    sent = json.loads(calls[0]["messages"][1]["content"])["records"]
+    assert [r["observation"] for r in sent] == ["oldest", "newest"]

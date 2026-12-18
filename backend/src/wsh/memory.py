@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 ACTOR_ID = "pine-ridge-crew"
 SESSION_ID = "place-names"
-CACHE_SECONDS = 30
+CACHE_SECONDS = 5  # short, so a demo reset is reflected within seconds
 
 # Words that describe a condition, not a place: a phrase containing them is not learned.
 NOT_A_PLACE = re.compile(

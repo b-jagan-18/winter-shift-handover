@@ -218,16 +218,27 @@ function setOpenCount(n) {
 }
 
 // ---------- status changes (dialog, not a browser pop-up) ----------
+// One question at a time. The answer is cleared on every open, so closing the dialog with Esc,
+// a tap outside or Cancel can never reuse an earlier "Save" and change an issue by mistake.
+let statusAnswer = null;
+$("#status-dialog").addEventListener("close", () => {
+  const dlg = $("#status-dialog"), answer = statusAnswer;
+  statusAnswer = null;
+  answer?.(dlg.returnValue === "ok" ? $("#status-note").value.trim() : null);
+});
 function askStatus(title, to) {
   const dlg = $("#status-dialog");
+  statusAnswer?.(null); // a question left open earlier counts as cancelled
+  statusAnswer = null;
+  dlg.returnValue = "";
   $("#status-title").textContent = to === "resolved" ? "Mark as resolved" : to === "open" ? "Reopen issue" : "Checked: keep watching";
   $("#status-issue").textContent = title;
   $("#status-note").value = "";
   $("#status-ok").textContent = to === "resolved" ? "Mark resolved" : to === "open" ? "Reopen" : "Save";
-  dlg.showModal();
-  $("#status-note").focus();
   return new Promise((resolve) => {
-    dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok" ? $("#status-note").value.trim() : null), { once: true });
+    statusAnswer = resolve;
+    if (!dlg.open) dlg.showModal();
+    $("#status-note").focus();
   });
 }
 
@@ -329,12 +340,16 @@ function renderDraft() {
   const same = draft.link_candidates.filter((l) => l.same_category && !l.would_reopen);
   const reopen = draft.link_candidates.find((l) => l.same_category && l.would_reopen);
   const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);
-  let preselect = same[0]?.issue_id || "";
-  if (same.length) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
-  else if (reopen && saysAgain) {
+  const placeKnown = !!(loc.location_id || draft.suggested_location_id);
+  let preselect = placeKnown ? same[0]?.issue_id || "" : "";
+  if (same.length && placeKnown) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
+  else if (same.length) notes.push(`If it's ${esc(same[0].location_name)}, this may be a follow-up to <b>${esc(same[0].title)}</b>: choose it under "Add to".`);
+  else if (reopen && saysAgain && placeKnown) {
     preselect = reopen.issue_id;
     notes.push(`You said it's back, so this will <b>reopen "${esc(reopen.title)}"</b> and keep its history. Choose "A new issue" if it's something different.`);
   } else if (reopen) notes.push("A resolved issue of this kind exists here. Choose it under \"Add to\" to reopen it, or keep \"A new issue\".");
+  const others = (ex.also_mentions || []).filter((c) => c !== ex.category && CATEGORIES[c]);
+  if (others.length) notes.push(`Your report also mentions <b>${others.map((c) => esc(CATEGORIES[c].toLowerCase())).join(", ")}</b>. Save this one, then report that separately so each problem keeps its own history.`);
   $("#review-notes").innerHTML = notes.map((n) => `<p class="note">${n}</p>`).join("");
 
   fillSelect($("#f-location"), [["", "Choose a location…"], ...locations.map((l) => [l.location_id, l.name])],
@@ -363,10 +378,32 @@ $("#f-issue").addEventListener("change", () => {
   if (loc) $("#f-location").value = loc.location_id;
   $("#f-category").value = link.category;
 });
-$("#f-location").addEventListener("change", () => {
-  const link = draft?.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
+// The worker picked the place by hand: offer that place's existing issues, so the report joins
+// the right history instead of starting a duplicate.
+$("#f-location").addEventListener("change", async () => {
+  if (!draft) return;
+  const forDraft = draft;
   const loc = locations.find((l) => l.location_id === $("#f-location").value);
-  if (link && loc && link.location_name !== loc.name) $("#f-issue").value = ""; // a different place is a different issue
+  const current = draft.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
+  if (current && loc && current.location_name !== loc.name) $("#f-issue").value = ""; // a different place is a different issue
+  if (!loc) return;
+  let all;
+  try { all = await api("GET", "/issues"); } catch { return; } // keep the form as it is
+  if (draft !== forDraft || $("#f-location").value !== loc.location_id) return; // the worker moved on
+  const category = $("#f-category").value;
+  const here = all.filter((i) => i.location_name === loc.name && (i.status !== "resolved" || i.category === category))
+    .map((i) => ({ issue_id: i.issue_id, title: i.title, status: i.status, location_name: i.location_name,
+      category: i.category, report_count: i.report_count, same_category: i.category === category, would_reopen: i.status === "resolved" }))
+    .sort((a, b) => (b.same_category - a.same_category) || (a.would_reopen - b.would_reopen));
+  draft.link_candidates = here;
+  const pick = here.find((l) => l.same_category && !l.would_reopen);
+  fillSelect($("#f-issue"), [["", "A new issue"], ...here.map((l) =>
+    [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])], pick?.issue_id || "");
+  $("#link-note")?.remove();
+  if (pick) {
+    $("#review-notes").insertAdjacentHTML("beforeend",
+      `<p class="note" id="link-note">${esc(loc.name)} already has an open issue of this kind: <b>${esc(pick.title)}</b>. This report will be added to its history.</p>`);
+  }
 });
 
 $("#discard").addEventListener("click", () => { $("#review").hidden = true; draft = null; });

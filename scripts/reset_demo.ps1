@@ -14,6 +14,11 @@ $env:AWS_DEFAULT_REGION = "ap-south-1"
 Push-Location (Join-Path $root "backend\src")
 try {
     & (Join-Path $root ".venv\Scripts\python.exe") -m wsh.reset --yes --table $table
+    if ($LASTEXITCODE -ne 0) { throw "reset failed" }
 } finally {
     Pop-Location
 }
+# The live app caches learned place names for a few seconds; wait so the demo starts truly fresh.
+Write-Host "Waiting 10 seconds for the live app to forget cached place names..."
+Start-Sleep -Seconds 10
+Write-Host "Ready: demo data reset. You can start recording." -ForegroundColor Green
