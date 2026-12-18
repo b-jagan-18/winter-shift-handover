@@ -138,8 +138,17 @@ Tests: `backend/tests/test_memory.py` (learning loop, no re-learning official na
 
 ## Video (under 3:00)
 
-0:00 icy north entrance at 6 AM, crew changing, nobody knows it was salted twice · 0:20 who it is for (campus maintenance crews; also event crews, warehouses) · 0:40 live: report, review the draft (fuzzy place name matched, asks to confirm), save · 1:20 next shift: handover shows the repeat issue first, with history and suggested checks · 1:50 ask "Has this entrance been reported before?", answer with sources; ask something with no record, it says it doesn't know · 2:15 AWS: architecture, Lambda logs, DynamoDB items, Bedrock · 2:45 close.
+Run `.\scripts\reset_demo.ps1` before every take. Record on a phone (or the browser's phone view).
+
+- **0:00** An icy north entrance at 6 AM. The crew is changing over, and nobody knows it was salted twice. Say "winter" in the first 10 seconds.
+- **0:20** Who it's for: campus maintenance crews (also event crews and warehouses).
+- **0:35** Report by voice, in Hinglish: "bhai mess ramp pe kaafi fisalan hai, 7 baje namak dala tha par phir jam gaya, namak bhi khatam hone wala hai". Show the draft labelled "AI draft · Google Gemini", with the action, the time, the concern and the status "open". Point out that nothing is saved until the worker checks it. Save.
+- **1:05** Memory: report "Ice near the back gate by the mess". The agent doesn't know the place, so the worker teaches it Mess Ramp. Report it again: the agent now remembers the place and says who confirmed it.
+- **1:30** Next shift: the handover puts the repeat issue first, with its history and suggested checks. Tap Share and show the WhatsApp-ready text.
+- **1:55** Ask "Is the loading area safe for the morning delivery?" The answer comes with the reports it used. Then ask "Who won the cricket match?" The agent says it doesn't know.
+- **2:15** AWS: the architecture diagram from the README, Lambda logs and DynamoDB items. Say it honestly: the agent calls Amazon Bedrock first, AWS hasn't approved Bedrock for our new account yet, so the agent automatically uses Google Gemini, and it switches back to Bedrock once approved.
+- **2:45** Close.
 
 ## Writeup checklist
 
-Problem (winter conditions lose context between shifts) · who and why this season · the build · where AWS fits (API Gateway, Lambda, DynamoDB, Bedrock, AgentCore Memory if done) · what is real vs demo data · AI coding tools used: Claude Code (Claude), plus anything else the team uses.
+Problem (winter conditions lose context between shifts) · who and why this season · the build · where AWS fits (Amplify, API Gateway, Lambda, DynamoDB, EventBridge, SSM Parameter Store, SAM; Bedrock and AgentCore Memory built in but awaiting AWS approval for the new account, so the agent uses Google Gemini as its AI meanwhile; say this plainly) · what is real vs demo data · AI tools used: Claude Code (Claude) for building; Google Gemini as the app's runtime AI while Bedrock is unavailable; plus anything else the team uses.
