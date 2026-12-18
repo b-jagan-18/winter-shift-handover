@@ -17,7 +17,7 @@ Parameters:
 
 Globals:
   Function:
-    Runtime: python3.12
+    Runtime: python3.13
     Timeout: 30
     MemorySize: 512
 
@@ -70,7 +70,10 @@ Resources:
       Events:
         Any:
           Type: HttpApi
-          Properties: { ApiId: !Ref HttpApi, Path: /{proxy+}, Method: ANY }
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /{proxy+}
+            Method: ANY
 
 Outputs:
   ApiUrl:

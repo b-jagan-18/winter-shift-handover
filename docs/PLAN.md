@@ -113,7 +113,7 @@ Teammates commit their own files (test reports, writeup, screenshots) from their
 
 1. Install AWS CLI v2 and AWS SAM CLI; `aws configure` with the team account (budget alarm on first).
 2. Bedrock console (us-east-1): enable access to the model in `ModelId` (default `amazon.nova-lite-v1:0`; any Converse-capable model works).
-3. `sam build -t infra/template.yaml && sam deploy --guided` (stack `winter-shift-handover`, region ap-south-1). Note the `ApiUrl` output.
+3. `sam build -t infra/template.yaml` then `sam deploy --stack-name winter-shift-handover --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM`. **Deployed 18 Dec: ApiUrl https://84vfkh4jib.execute-api.ap-south-1.amazonaws.com**
 4. Seed demo data: `cd backend/src && TABLE_NAME=<TableName output> python -m wsh.seed`.
 5. Put the `ApiUrl` in `frontend/config.js`, host `frontend/` (Amplify Hosting manual deploy of a zip, or S3 + CloudFront), then redeploy with `AllowedOrigin` set to that URL.
 6. Smoke test on the live URL: handover, report, confirm, resolve, ask.
