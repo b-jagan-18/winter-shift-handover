@@ -9,6 +9,8 @@ Winter conditions span shifts. A night crew salts an icy entrance and goes home;
 - **Hand over**: open issues first (repeat problems boosted), recent changes, earlier history, suggested checks.
 - **Ask**: "What's still open near the loading bay?" Answers come only from saved reports, with the reports shown. No record means "I don't know".
 
+**Live demo:** https://main.d1tuesire5nrii.amplifyapp.com
+
 All data is fictional (Pine Ridge Campus). The app knows only what workers report; it does not monitor anything live.
 
 ## Run locally (no AWS needed)
@@ -29,7 +31,7 @@ cd backend; ..\.venv\Scripts\python -m pytest -q
 
 ## AWS
 
-API Gateway (HTTP API) → Lambda (Python) → DynamoDB, with Amazon Bedrock (Converse API) for drafting, handover summaries and answers. Deploy with SAM: see [docs/PLAN.md](docs/PLAN.md#launch-deploy-steps).
+Amplify Hosting (web page) → API Gateway (HTTP API) → Lambda (Python) → DynamoDB, with Amazon Bedrock (Converse API) for drafting, handover summaries and answers. Deploy the backend with SAM (see [docs/PLAN.md](docs/PLAN.md#launch-deploy-steps)); redeploy the web page with `.\scripts\deploy_frontend.ps1`.
 
 ## AI tools used
 
