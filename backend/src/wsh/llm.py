@@ -35,12 +35,12 @@ ACTION_RE = re.compile(
 )
 CLAUSE_END_RE = re.compile(r"\s*(?:,|;|\.|!|\?|\s-\s|\bbut\b|\bhowever\b|\bthough\b|\band (?:it|the|salt|sand)\b)", re.I)
 _CLOCK = r"\d{1,2}[:.]\d{2}\s?(?:am|pm)?|\d{1,2}\s?(?:am|pm)|noon|midnight"
-TIME_RE = re.compile(rf"\b({_CLOCK})\b|(?<=\bat )(\d{{1,2}})\b(?!\s*(?:%|bags?|people|students|m\b|km))|\b(\d{{1,2}}) baje\b", re.I)
-TIME_PHRASE_RE = re.compile(rf"\s+(?:at|around|by|about)\s+(?:{_CLOCK}|\d{{1,2}}\b)", re.I)
-STILL_OPEN_RE = re.compile(r"\b(again|still|remains?|keeps?|not (?:fixed|working)|low|running out|out of|abhi bhi|ab bhi|phir se|fir se)\b", re.I)
+TIME_RE = re.compile(rf"\b({_CLOCK})\b|(?<=\bat )(\d{{1,2}})\b(?!\s*(?:%|bags?|people|students|m\b|km))|\b(\d{{1,2}}(?:[:.]\d{{2}})?)\s*baje\b", re.I)
+TIME_PHRASE_RE = re.compile(rf"\s+(?:at|around|by|about)\s+(?:{_CLOCK}|\d{{1,2}}\b)|\s+\d{{1,2}}(?:[:.]\d{{2}})?\s*baje\b", re.I)
+STILL_OPEN_RE = re.compile(r"\b(again|still|remains?|keeps?|not (?:fixed|working)|low|running out|out of|abhi bhi|ab bhi|phir se|fir se|khatam|khatm)\b", re.I)
 RESOLVED_RE = re.compile(r"\b(resolved|all clear|now dry|back to normal|working now|no longer|fixed now|nothing to report|all quiet)\b", re.I)
 CONTRAST_RE = re.compile(r"\b(?:but|however|though)\b\s*(.+?)(?=[.;!?]|$)", re.I)
-CONCERN_WORDS_RE = re.compile(r"\b(still|low|running out|out of|again|not working|complain\w*|danger\w*|risk\w*|need\w*)\b", re.I)
+CONCERN_WORDS_RE = re.compile(r"\b(still|low|running out|out of|again|not working|complain\w*|danger\w*|risk\w*|need\w*|khatam|khatm)\b", re.I)
 STILL_PHRASE_RE = re.compile(r"\b(?:still|no longer|abhi bhi|ab bhi)\b[^.;,!?]*", re.I)
 # Text that tries to give the agent orders is dropped before reading the report.
 INJECTION_RE = re.compile(r"\b(ignore|disregard|forget)\b.*\b(instructions?|prompts?|previous|above|rules)\b|\bsystem prompt\b", re.I)
@@ -100,6 +100,8 @@ class RuleBasedLLM:
                     t = TIME_RE.search(s)
                     if t:
                         action_time = next(g for g in t.groups() if g).strip()
+                        if t.group(3) and not re.search(r"[:.]", action_time):
+                            action_time += ":00"  # "7 baje" -> "7:00"
                     break
 
         # Observation: the first sentence, cut before the action if they share one.

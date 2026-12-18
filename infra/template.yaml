@@ -94,6 +94,12 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /{proxy+}
             Method: ANY
+        KeepWarm:
+          # About 8,600 tiny calls a month: well inside the Lambda free tier
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Input: '{"warmup": true}'
 
   # ---------- Web page: private S3 bucket behind CloudFront ----------
   WebBucket:

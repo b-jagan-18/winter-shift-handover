@@ -144,3 +144,9 @@ def test_bedrock_client_fails_fast_inside_api_limit(monkeypatch):
     cfg = BedrockLLM().client.meta.config
     assert cfg.read_timeout + cfg.connect_timeout <= 15
     assert cfg.retries["total_max_attempts"] == 1  # no hidden retries
+
+
+def test_warmup_ping_touches_store_and_returns_quietly(seeded, svc):
+    from wsh.api import handler
+
+    assert handler({"warmup": True}, service=svc) == {"warm": True}

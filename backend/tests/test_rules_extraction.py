@@ -56,3 +56,13 @@ def test_rules_pass_the_realistic_eval_set():
     spec.loader.exec_module(ev)
     failures = {text: ev.check(rules.extract_report(text), expect) for text, expect in ev.CASES}
     assert {t: p for t, p in failures.items() if p} == {}
+
+
+def test_hinglish_clock_time_is_split_from_the_action_and_low_salt_is_a_concern():
+    from wsh.llm import RuleBasedLLM
+
+    ex = RuleBasedLLM().extract_report("Mess ramp pe bahut fisal raha hai, namak dala 7 baje but abhi bhi slippery. Salt almost khatam.")
+    assert ex["action_taken"] == "Namak dala"
+    assert ex["action_time"] == "7:00"
+    assert "khatam" in ex["remaining_concern"].lower()
+    assert ex["suggested_status"] == "open"

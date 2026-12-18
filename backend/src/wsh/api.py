@@ -76,6 +76,11 @@ def _body(event: dict) -> dict:
 
 def handler(event: dict, context=None, service: HandoverService | None = None) -> dict:
     svc = service or get_service()
+    if event.get("warmup"):
+        # Scheduled ping: keep a container ready with its clients and DynamoDB connection open,
+        # so the first person to open the app doesn't wait for a cold start.
+        svc.list_issues("open")
+        return {"warm": True}
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "/").rstrip("/") or "/"
     params = event.get("queryStringParameters") or {}

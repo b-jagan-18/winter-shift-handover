@@ -124,6 +124,7 @@ function statusButtons(i) {
 
 // ---------- start of shift ----------
 let handoverSeq = 0;
+let lastHandover = null;
 async function loadHandover() {
   const seq = ++handoverSeq;
   const out = $("#handover-out");
@@ -132,6 +133,8 @@ async function loadHandover() {
     const h = await api("POST", "/handover", { hours: Number($("#hours").value) });
     if (seq !== handoverSeq) return;
     out.dataset.loaded = "1";
+    lastHandover = h;
+    $("#share-handover").hidden = false;
     renderHandover(h);
     setOpenCount(h.unresolved.length);
   } catch (err) {
@@ -167,6 +170,43 @@ function renderHandover(h) {
 }
 
 $("#make-handover").addEventListener("click", (e) => busy(e.currentTarget, loadHandover));
+
+// ---------- share the handover (crews pass it on in their WhatsApp group) ----------
+function handoverText(h) {
+  const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
+  const lines = [`❄️ *Shift handover* · Pine Ridge Campus`, `${when(h.generated_at)} · from ${author()}`, "", h.summary, ""];
+  if (h.unresolved.length) {
+    lines.push(`*Still needs attention (${h.unresolved.length})*`);
+    h.unresolved.forEach((i, n) => {
+      lines.push(`${n + 1}. ${CATEGORY_ICON[i.category] || "📝"} *${i.title}*: ${i.location_name} (${STATUS_LABEL[i.status] || i.status}, reported ${i.report_count}×)`);
+      if (i.last_action) lines.push(`   Latest action: ${i.last_action}`);
+      if (i.last_concern) lines.push(`   ⚠️ Concern: ${i.last_concern}`);
+      checks(i.issue_id).forEach((c) => lines.push(`   ➜ ${c.check}`));
+    });
+  } else lines.push("✅ Nothing open.");
+  lines.push("", `${h.recent_changes.length} update${h.recent_changes.length === 1 ? "" : "s"} in the last ${$("#hours").value} h.`, `Full history: ${location.origin}${location.pathname}`);
+  return lines.join("\n");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const ta = Object.assign(document.createElement("textarea"), { value: text });
+  ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+$("#share-handover").addEventListener("click", async () => {
+  if (!lastHandover) return;
+  const text = handoverText(lastHandover);
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ title: "Shift handover", text }); return; }
+    catch (err) { if (err.name === "AbortError") return; } // closed the share sheet: nothing to do
+  }
+  if (await copyText(text)) toast("Handover copied. Paste it into your crew's group chat.");
+  else toast("Couldn't copy here. Select the summary and copy it by hand.", true);
+});
 $("#hours").addEventListener("change", loadHandover);
 
 function setOpenCount(n) {
