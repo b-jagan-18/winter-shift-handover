@@ -9,6 +9,8 @@ const CATEGORY_ICON = {
   slippery_surface: "🧊", low_visibility: "🌫️", heating: "🔥", plumbing: "🚰", supplies: "📦", lighting: "💡", other: "📝",
 };
 const STATUS_LABEL = { open: "Open", monitoring: "Monitoring", resolved: "Resolved" };
+const ENGINE_LABEL = { bedrock: "Amazon Bedrock", gemini: "Google Gemini" };
+const engineName = (e) => ENGINE_LABEL[e] || (e && e !== "rules" ? e : "");
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -151,7 +153,7 @@ function renderHandover(h) {
   const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
   const hours = esc($("#hours").value);
   $("#handover-out").innerHTML = `
-    <div class="summary"><div class="label">Summary for the incoming crew</div>${esc(h.summary)}</div>
+    <div class="summary"><div class="label">Summary for the incoming crew${engineName(h.engine) ? ` · AI: ${esc(engineName(h.engine))}` : ""}</div>${esc(h.summary)}</div>
     <h3>Still needs attention <span class="muted">(${h.unresolved.length})</span></h3>
     ${h.unresolved.map((i) => `<article class="card cat-${esc(i.category)}">
       <div class="card-head"><span class="cat" aria-hidden="true">${CATEGORY_ICON[i.category] || "📝"}</span>
@@ -312,11 +314,11 @@ $("#draft").addEventListener("click", (e) => busy(e.currentTarget, async () => {
 
 function renderDraft() {
   const ex = draft.extraction, loc = draft.location;
-  const ai = draft.llm === "bedrock" && !ex.fallback;
-  $("#engine").textContent = ai ? "AI draft · Amazon Bedrock" : "Draft by rules";
+  const ai = !ex.fallback && engineName(ex.engine || (draft.llm === "bedrock" ? "bedrock" : ""));
+  $("#engine").textContent = ai ? `AI draft · ${ai}` : "Draft by rules";
   $("#engine").className = ai ? "tag ai" : "tag";
   const notes = [];
-  if (draft.llm === "bedrock" && ex.fallback) notes.push("The AI model didn't answer, so simple rules made this draft. Check every field.");
+  if (ex.fallback) notes.push("The AI didn't answer, so simple rules made this draft. Check every field.");
   const remembered = draft.remembered_places || [];
   if (remembered.length) {
     const r = remembered[0];
@@ -446,7 +448,7 @@ $("#ask-form").addEventListener("submit", (e) => {
       const a = await api("POST", "/ask", { question: q });
       $("#answer").innerHTML = a.grounded
         ? `<div class="answer">${esc(a.answer).replace(/\n/g, "<br>")}</div>
-           <h3>Based on these reports</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>`
+           <h3>Based on these reports${engineName(a.engine) ? ` <span class="muted small">(answered by ${esc(engineName(a.engine))})</span>` : ""}</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>`
         : `<div class="answer none">🤷 ${esc(a.answer)}<div class="muted small">Nothing in the saved reports answers this, so the agent won't guess.</div></div>`;
     } catch (err) {
       $("#answer").innerHTML = `<div class="answer none">⚠️ Couldn't get an answer. ${esc(err.message)}</div>`;

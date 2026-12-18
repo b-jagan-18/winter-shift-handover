@@ -49,11 +49,11 @@ flowchart LR
 
 - **A human confirms every record.** The AI drafts and a worker saves. Text in a report that tries to give the agent orders is ignored.
 - **The agent never guesses.** Answers cite the saved reports they came from, and remembered place names are only ever suggestions.
-- **It keeps working when the AI doesn't.** If Bedrock is slow or unavailable, a rule-based agent takes over within seconds and the page says so: "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 15-case eval ([backend/eval](backend/eval/bedrock_eval.py)).
+- **It keeps working when the AI doesn't.** If Bedrock is slow or unavailable, a backup model (Google Gemini) takes over. If that fails too, a rule-based agent takes over within seconds. The page always shows which one answered: "AI draft · Amazon Bedrock", "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 15-case eval ([backend/eval](backend/eval/bedrock_eval.py)).
 - **Safe on a bad network.** Pressing Save twice, or retrying after a dropped connection, never creates duplicates. When a reply never arrives, the app keeps the report on screen and says so.
 - **Safe with several workers at once.** Conditional writes plus automatic retry mean six people updating the same issue at once all get saved, in order.
 
-> **Status, 19 Dec:** our new AWS account is waiting for AWS to approve Bedrock and AgentCore (support case open). Until then the live demo runs on the rule-based agent and keeps learned place names in DynamoDB. Both switch to Bedrock and AgentCore automatically once AWS approves the account, with no code change.
+> **Status, 19 Dec:** our new AWS account is waiting for AWS to approve Bedrock and AgentCore (support case open). Until then the live demo uses the backup model (Google Gemini, called from the same Lambda, with its key encrypted in AWS SSM Parameter Store) or the rule-based agent, and keeps learned place names in DynamoDB. Both switch to Bedrock and AgentCore automatically once AWS approves the account, with no code change.
 
 ## Run locally (no AWS needed)
 
@@ -71,7 +71,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-97 tests cover:
+101 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;

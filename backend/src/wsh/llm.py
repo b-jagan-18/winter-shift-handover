@@ -236,10 +236,71 @@ def _parse_json(text: str) -> dict:
     return json.loads(m.group(0))
 
 
+class OpenAICompatibleModel:
+    """A backup AI model behind an OpenAI-style chat API (Google Gemini by default).
+
+    Used only when Bedrock refuses or fails. The API key is read from AWS SSM Parameter Store
+    (encrypted) on AWS, or from the BACKUP_AI_KEY environment variable on a laptop."""
+
+    def __init__(self, name: str, base_url: str, model: str, key: str | None = None,
+                 key_param: str | None = None, timeout_s: float = 12.0, opener=None):
+        self.name = name
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self._key = key
+        self.key_param = key_param
+        self.timeout_s = timeout_s
+        self._opener = opener  # tests inject a fake HTTP call
+
+    def _api_key(self) -> str:
+        if not self._key and self.key_param:
+            import boto3
+
+            ssm = boto3.client("ssm")
+            self._key = ssm.get_parameter(Name=self.key_param, WithDecryption=True)["Parameter"]["Value"].strip()
+        if not self._key:
+            raise RuntimeError(f"no API key for {self.name}")
+        return self._key
+
+    def complete(self, system: str, user: str) -> dict:
+        import urllib.request
+
+        body = json.dumps({
+            "model": self.model, "temperature": 0, "max_tokens": 2000,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }).encode("utf-8")
+        req = urllib.request.Request(f"{self.base_url}/chat/completions", data=body, method="POST", headers={
+            "content-type": "application/json", "authorization": f"Bearer {self._api_key()}"})
+        if self._opener:
+            raw = self._opener(req, self.timeout_s)
+        else:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310 (fixed https URL)
+                raw = resp.read()
+        data = json.loads(raw)
+        return _parse_json(data["choices"][0]["message"]["content"] or "")
+
+
+def make_backup_model() -> OpenAICompatibleModel | None:
+    key, param = os.environ.get("BACKUP_AI_KEY"), os.environ.get("BACKUP_AI_KEY_PARAM")
+    if not (key or param):
+        return None
+    return OpenAICompatibleModel(
+        name=os.environ.get("BACKUP_AI_NAME", "gemini"),
+        base_url=os.environ.get("BACKUP_AI_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        model=os.environ.get("BACKUP_AI_MODEL", "gemini-2.5-flash"),
+        key=key, key_param=param)
+
+
 class BedrockLLM:
+    """The AI agent: Amazon Bedrock first, then an optional backup model, then the rule-based agent.
+
+    Each model has its own short cool-down after a failure, so a refused or slow model is skipped
+    quickly instead of slowing every request."""
+
     name = "bedrock"
 
-    def __init__(self, model_id: str | None = None, client=None, cooldown_s: float = 60.0):
+    def __init__(self, model_id: str | None = None, client=None, cooldown_s: float = 60.0, backup=None):
         import boto3
 
         self.model_id = model_id or os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
@@ -251,16 +312,26 @@ class BedrockLLM:
         # the API's 30 s limit instead of timing the whole request out.
         cfg = Config(connect_timeout=3, read_timeout=12, retries={"total_max_attempts": 1, "mode": "standard"})
         self.client = client or boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION"), config=cfg)
+        self.backup = backup
+        self._backup_down_until = 0.0
         self.fallback = RuleBasedLLM()
 
-    def _call(self, system: str, user: str) -> dict:
-        if time.monotonic() < self._down_until:
-            raise RuntimeError("bedrock cooling down after a recent failure")
-        try:
-            return self._converse(system, user)
-        except Exception:
-            self._down_until = time.monotonic() + self.cooldown_s
-            raise
+    def _call(self, system: str, user: str) -> tuple[dict, str]:
+        """Returns (model output, engine name). Raises only if every AI model failed."""
+        errors = []
+        if time.monotonic() >= self._down_until:
+            try:
+                return self._converse(system, user), "bedrock"
+            except Exception as e:  # noqa: BLE001
+                self._down_until = time.monotonic() + self.cooldown_s
+                errors.append(f"bedrock: {e}")
+        if self.backup and time.monotonic() >= self._backup_down_until:
+            try:
+                return self.backup.complete(system, user), self.backup.name
+            except Exception as e:  # noqa: BLE001
+                self._backup_down_until = time.monotonic() + self.cooldown_s
+                errors.append(f"{self.backup.name}: {e}")
+        raise RuntimeError("; ".join(errors) or "all AI models cooling down")
 
     def _converse(self, system: str, user: str) -> dict:
         resp = self.client.converse(
@@ -273,15 +344,16 @@ class BedrockLLM:
 
     def extract_report(self, text: str) -> dict:
         try:
-            out = self._call(EXTRACT_PROMPT.format(cats=", ".join(CATEGORIES)), f"Report:\n<<<{text}>>>")
+            out, engine = self._call(EXTRACT_PROMPT.format(cats=", ".join(CATEGORIES)), f"Report:\n<<<{text}>>>")
+            out["engine"] = engine
             if out.get("category") not in CATEGORIES:
                 out["category"] = "other"
             if out.get("suggested_status") not in ("open", "monitoring", "resolved"):
                 out["suggested_status"] = "open"
             return out
-        except Exception:  # model down, throttled, bad JSON: keep working
-            log.exception("bedrock extract failed; using rule-based fallback")
-            return {**self.fallback.extract_report(text), "fallback": True}
+        except Exception as e:  # models down, throttled, bad JSON: keep working
+            log.warning("AI extract failed; using rule-based fallback (%s)", e)
+            return {**self.fallback.extract_report(text), "fallback": True, "engine": "rules"}
 
     def write_handover(self, sections: dict) -> dict:
         try:
@@ -294,9 +366,10 @@ class BedrockLLM:
                                     "observation": u.get("observation"), "action_taken": u.get("action_taken"),
                                     "status_after": u.get("status_after")} for u in sections["recent_changes"][:15]],
             }
-            return self._call(HANDOVER_PROMPT, json.dumps(slim, ensure_ascii=False))
-        except Exception:
-            log.exception("bedrock handover failed; using rule-based fallback")
+            out, engine = self._call(HANDOVER_PROMPT, json.dumps(slim, ensure_ascii=False))
+            return {**out, "engine": engine}
+        except Exception as e:
+            log.warning("AI handover failed; using rule-based fallback (%s)", e)
             return self.fallback.write_handover(sections)
 
     def answer(self, question: str, records: list[dict]) -> dict:
@@ -306,11 +379,14 @@ class BedrockLLM:
                      "observation": r.get("observation"), "action_taken": r.get("action_taken"),
                      "concern": r.get("remaining_concern"), "status_after": r.get("status_after"),
                      "by": r.get("author")} for r in records]
-            return self._call(ANSWER_PROMPT, json.dumps({"question": question, "records": slim}, ensure_ascii=False))
-        except Exception:
-            log.exception("bedrock answer failed; using rule-based fallback")
+            out, engine = self._call(ANSWER_PROMPT, json.dumps({"question": question, "records": slim}, ensure_ascii=False))
+            return {**out, "engine": engine}
+        except Exception as e:
+            log.warning("AI answer failed; using rule-based fallback (%s)", e)
             return self.fallback.answer(question, records)
 
 
 def make_llm():
-    return BedrockLLM() if os.environ.get("LLM_PROVIDER", "rule") == "bedrock" else RuleBasedLLM()
+    if os.environ.get("LLM_PROVIDER", "rule") == "bedrock":
+        return BedrockLLM(backup=make_backup_model())
+    return RuleBasedLLM()

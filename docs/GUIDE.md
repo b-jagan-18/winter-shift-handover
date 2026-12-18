@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `97 passed`.
+Expected result: `101 passed`.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 
@@ -168,6 +168,7 @@ DynamoDB  Bedrock  AgentCore Memory
 | `scripts/deploy_frontend.ps1` | Uploads the web page to Amplify. It renames files with a timestamp so phones never show an old, cached copy. |
 | `scripts/reset_demo.ps1` | Resets the live demo data, after you type "yes". |
 | `scripts/setup_agent_memory.py` | Creates the AgentCore Memory store, once AWS allows it. |
+| `scripts/set_ai_key.ps1` | Saves the backup AI (Gemini) key, encrypted, in AWS. It asks in a hidden prompt and tests the key first. |
 
 ### Tests and evaluation
 
@@ -228,7 +229,8 @@ DynamoDB  Bedrock  AgentCore Memory
 
 As of 19 Dec, the new AWS account is on the **Free plan** and waiting for verification. Until then:
 
-- **Bedrock** says "Operation not allowed". Support case **179761882400904** is open, along with a quota request. The app runs on the rule-based agent.
+- **Bedrock** says "Operation not allowed". AWS sent an automated decline on 19 Dec at 1:20 AM; we replied asking them to reconsider (case **179761882400904**).
+- **The backup AI:** the agent tries Bedrock first, then **Google Gemini** (if a key is saved), then the rules. Each model that fails is skipped for 60 seconds so the app stays fast. The Gemini key is stored encrypted in AWS SSM Parameter Store (`/winter-shift-handover/backup-ai-key`), so it never appears in the code. To save or replace it, run `.\scripts\set_ai_key.ps1`: it asks for the key in a hidden prompt and checks it works before saving it.
 - **AgentCore Memory** says "Access Denied", for the same reason. Learned nicknames are kept in DynamoDB.
 - **CloudFront** is blocked, so the web page is served by Amplify instead, which works fine.
 

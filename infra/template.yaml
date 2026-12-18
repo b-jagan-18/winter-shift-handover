@@ -18,6 +18,14 @@ Parameters:
     Type: String
     Default: ""
     Description: AgentCore Memory id from scripts/setup_agent_memory.py (empty = DynamoDB-only memory)
+  BackupAiModel:
+    Type: String
+    Default: gemini-2.5-flash
+    Description: Backup AI model (OpenAI-compatible API) used only when Bedrock refuses or fails
+  BackupAiKeyParam:
+    Type: String
+    Default: /winter-shift-handover/backup-ai-key
+    Description: SSM SecureString holding the backup model's API key (set with scripts/set_ai_key.ps1)
   EnableWebCdn:
     Type: String
     Default: "false"
@@ -78,6 +86,8 @@ Resources:
           BEDROCK_REGION: !Ref BedrockRegion
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           AGENT_MEMORY_ID: !Ref AgentMemoryId
+          BACKUP_AI_MODEL: !Ref BackupAiModel
+          BACKUP_AI_KEY_PARAM: !Ref BackupAiKeyParam
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IssuesTable }
         - Statement:
@@ -87,6 +97,9 @@ Resources:
             - Effect: Allow
               Action: [bedrock-agentcore:CreateEvent, bedrock-agentcore:ListEvents, bedrock-agentcore:DeleteEvent]
               Resource: !Sub "arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/*"
+            - Effect: Allow
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BackupAiKeyParam}"
       Events:
         Any:
           Type: HttpApi

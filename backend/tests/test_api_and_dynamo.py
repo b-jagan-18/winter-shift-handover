@@ -150,3 +150,61 @@ def test_warmup_ping_touches_store_and_returns_quietly(seeded, svc):
     from wsh.api import handler
 
     assert handler({"warmup": True}, service=svc) == {"warm": True}
+
+
+# ---------- backup AI model (used when Bedrock refuses) ----------
+class _Refused:
+    def converse(self, **kw):
+        raise RuntimeError("ValidationException: Operation not allowed")
+
+
+def _fake_backup(reply: dict | str, calls: list):
+    from wsh.llm import OpenAICompatibleModel
+
+    def opener(req, timeout):
+        calls.append(json.loads(req.data))
+        assert req.full_url.endswith("/chat/completions") and req.headers["Authorization"] == "Bearer k"
+        content = reply if isinstance(reply, str) else json.dumps(reply)
+        return json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+
+    return OpenAICompatibleModel("gemini", "https://example.test/v1", "gemini-x", key="k", opener=opener)
+
+
+def test_backup_model_takes_over_when_bedrock_refuses():
+    calls = []
+    backup = _fake_backup({"category": "slippery_surface", "observation": "Mess ramp icy", "action_taken": "Sanded",
+                           "action_time": "7:00", "remaining_concern": "", "suggested_status": "monitoring"}, calls)
+    llm = BedrockLLM(model_id="x", client=_Refused(), backup=backup)
+    out = llm.extract_report("Mess ramp icy, sanded at 7:00")
+    assert out["engine"] == "gemini" and "fallback" not in out and out["action_taken"] == "Sanded"
+    assert calls[0]["model"] == "gemini-x" and calls[0]["response_format"] == {"type": "json_object"}
+    llm.extract_report("again")  # Bedrock is cooling down: goes straight to the backup
+    assert len(calls) == 2
+
+
+def test_rules_take_over_when_every_ai_model_fails():
+    backup = _fake_backup("not json at all", [])
+    out = BedrockLLM(model_id="x", client=_Refused(), backup=backup).extract_report("Mess ramp icy, sanded at 7:00")
+    assert out["fallback"] is True and out["engine"] == "rules" and out["category"] == "slippery_surface"
+
+
+def test_backup_answers_and_handover_are_still_grounded(seeded, svc):
+    calls = []
+    svc.llm = BedrockLLM(model_id="x", client=_Refused(), backup=_fake_backup(
+        {"answer": "Made up.", "cites": ["upd_does_not_exist"], "summary": "Made up."}, calls))
+    a = svc.ask("what about the north entrance?")
+    assert a["grounded"] is False  # an invented citation is never shown as an answer
+    h = svc.handover(hours=12)
+    assert h["engine"] == "rules" and h["summary"] != "Made up."  # uncited summary replaced by the rules
+    assert calls  # the backup really was asked
+
+
+def test_backup_model_is_off_without_a_key(monkeypatch):
+    from wsh.llm import make_backup_model
+
+    monkeypatch.delenv("BACKUP_AI_KEY", raising=False)
+    monkeypatch.delenv("BACKUP_AI_KEY_PARAM", raising=False)
+    assert make_backup_model() is None
+    monkeypatch.setenv("BACKUP_AI_KEY_PARAM", "/x/key")
+    m = make_backup_model()
+    assert m.name == "gemini" and m.key_param == "/x/key" and "generativelanguage.googleapis.com" in m.base_url

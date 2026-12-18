@@ -3,6 +3,9 @@
     cd backend/src && python ../eval/bedrock_eval.py           # Bedrock
     cd backend/src && python ../eval/bedrock_eval.py --rules   # the offline fallback
 
+With BACKUP_AI_KEY (or BACKUP_AI_KEY_PARAM) set, a refused Bedrock call falls through to the backup
+model (Google Gemini), and each line shows which engine drafted it.
+
 Each case lists what a correct draft must contain. Prints a table and a pass count.
 """
 from __future__ import annotations
@@ -16,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 os.environ.setdefault("BEDROCK_REGION", "ap-south-1")
 
-from wsh.llm import BedrockLLM, RuleBasedLLM  # noqa: E402
+from wsh.llm import BedrockLLM, RuleBasedLLM, make_backup_model  # noqa: E402
 
 CASES = [
     ("North entrance is icy again. We salted it around 6:30, but it was slippery by the end of the shift. Salt supplies are low.",
@@ -73,8 +76,9 @@ def main() -> int:
         llm = RuleBasedLLM()
         print("rule-based fallback\n")
     else:
-        llm = BedrockLLM()
-        print(f"model {llm.model_id} in {llm.client.meta.region_name}\n")
+        llm = BedrockLLM(backup=make_backup_model())
+        backup = f", backup {llm.backup.name} {llm.backup.model}" if llm.backup else ""
+        print(f"model {llm.model_id} in {llm.client.meta.region_name}{backup}\n")
     passed = 0
     for text, expect in CASES:
         t0 = time.time()
@@ -84,7 +88,7 @@ def main() -> int:
         if out.get("fallback"):
             problems.insert(0, "FELL BACK TO RULES")
         passed += not problems
-        print(f"{'PASS' if not problems else 'FAIL'} {ms:5d} ms  {text[:70]}")
+        print(f"{'PASS' if not problems else 'FAIL'} {ms:5d} ms  [{out.get('engine', 'rules')}] {text[:62]}")
         print("     ", json.dumps({k: out.get(k) for k in ("category", "also_mentions", "observation", "action_taken",
                                                          "action_time", "remaining_concern", "suggested_status")},
                                   ensure_ascii=False))

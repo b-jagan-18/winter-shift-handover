@@ -295,6 +295,7 @@ class HandoverService:
         if unresolved and not summary:
             summary = RuleBasedSummary.of(unresolved)
         return {**sections, "summary": summary, "summary_cites": cites,
+                "engine": written.get("engine", "rules") if summary == written.get("summary") else "rules",
                 "window_start": start.isoformat(timespec="seconds"), "generated_at": now_iso()}
 
     @staticmethod
@@ -326,7 +327,8 @@ class HandoverService:
         answer = (out.get("answer") or "").strip()
         if not answer or not cites:
             return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
-        return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True}
+        return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True,
+                "engine": out.get("engine", "rules")}
 
     def _retrieve(self, question: str, k: int = 8) -> list[dict]:
         words = {w for w in re.findall(r"[a-z]+", question.lower()) if w not in STOPWORDS and len(w) > 2}
