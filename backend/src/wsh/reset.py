@@ -13,8 +13,10 @@ import json
 from .seed import seed
 
 
-def reset(store) -> dict:
-    deleted = store.clear()
+def reset(store, memory=None) -> dict:
+    deleted = store.clear()  # also removes place names learned in DynamoDB
+    if memory is not None:
+        memory.clear()  # and in AgentCore Memory, so each demo take starts fresh
     ids = seed(store)
     return {"deleted_items": deleted, "seeded_issues": ids}
 
@@ -27,9 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.yes:
         p.error("this deletes every item in the table; add --yes to confirm")
 
+    from .memory import make_memory
     from .store import DynamoStore
 
-    print(json.dumps(reset(DynamoStore(args.table)), indent=2))
+    store = DynamoStore(args.table)
+    print(json.dumps(reset(store, make_memory(store.table)), indent=2))
     return 0
 
 

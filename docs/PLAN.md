@@ -109,17 +109,23 @@ Teammates commit their own files (test reports, writeup, screenshots) from their
 | Sun 20, by 8 AM | Final deploy, reseed demo data, README screenshot | Final smoke test on the live URL | Upload video (unlisted), open it signed out, submit the form | **Submitted by 8 AM** |
 | Sun 20, 8 AM to midnight | Buffer only: fix only if something is broken | | | Form closes at midnight |
 
-## Sat 19 morning: AgentCore Memory (stretch, agreed 18 Dec)
+## Agent memory of place names (built 19 Dec)
 
-Checked 18 Dec: the AgentCore control API answers in ap-south-1 for our account (`list_memories` works).
+**What it does:** when a report names a place the agent doesn't know ("Ice near the back gate by the mess"), the review form shows *Crews call this place: back gate by the mess*. The worker picks the location (Mess Ramp) and saves; the agent remembers the name. Next time ("Back gate by the mess is slippery again") it suggests Mess Ramp, says who confirmed it, links the existing issue, and the worker still confirms. Never a silent match.
 
-Design, kept behind a flag (`AGENT_MEMORY=agentcore`) so the demo never depends on it:
-1. One memory resource (`create_memory`, semantic strategy) created by a setup script; its id goes in a Lambda env var.
-2. **Learning:** when a worker confirms a location the matcher was unsure about ("back gate by the mess" -> Mess Ramp), save that as an event (`create_event`) with the phrase and the confirmed place.
-3. **Recall:** when a new report has no exact place match, `retrieve_memory_records` with the report text; learned places become *candidates* the worker still confirms (never a silent merge).
-4. Fallback: any AgentCore error means today's behaviour (fuzzy match + ask).
-5. Tests with a stubbed client; one live check; a line in the video ("it learned that crews call this the back gate").
-Stop by noon whatever state it is in; the 6 PM feature freeze stays.
+**Where it is stored:** `backend/src/wsh/memory.py`.
+- Amazon Bedrock AgentCore Memory (short-term events, actor `pine-ridge-crew`, session `place-names`) when `AgentMemoryId` is set.
+- DynamoDB copy always (`PK=ALIAS#<phrase>`), so nothing is lost and recall falls back to it if AgentCore errors.
+- A memory failure never blocks saving a report.
+
+**Status 19 Dec:** AgentCore `CreateMemory` is refused ("Access Denied ... contact customer support") by the same pending account verification as Bedrock, so the live app uses the DynamoDB backend. Once AWS unlocks the account:
+1. `python scripts/setup_agent_memory.py` prints the memory id.
+2. Deploy with `sam deploy ... --parameter-overrides AgentMemoryId=<id>` (or add it to `deploy_backend.ps1`).
+3. `.\scripts\reset_demo.ps1` clears learned names in both places before a video take.
+
+Tests: `backend/tests/test_memory.py` (learning loop, no re-learning official names, double submit, failure isolation, fallback, AgentCore event format with a stub client, DynamoDB via moto).
+
+**Video moment (20 s):** report "Ice near the back gate by the mess" -> pick Mess Ramp -> toast "The agent will now recognise..." -> new report "Back gate by the mess is slippery again" -> "Remembered: crews called ... (confirmed by ...)".
 
 ## Launch (deploy) steps
 

@@ -14,6 +14,10 @@ Parameters:
     Type: String
     Default: "*"
     Description: Set to the frontend URL after it is hosted
+  AgentMemoryId:
+    Type: String
+    Default: ""
+    Description: AgentCore Memory id from scripts/setup_agent_memory.py (empty = DynamoDB-only memory)
   EnableWebCdn:
     Type: String
     Default: "false"
@@ -69,12 +73,16 @@ Resources:
           MODEL_ID: !Ref ModelId
           BEDROCK_REGION: !Ref BedrockRegion
           ALLOWED_ORIGIN: !Ref AllowedOrigin
+          AGENT_MEMORY_ID: !Ref AgentMemoryId
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref IssuesTable }
         - Statement:
             - Effect: Allow
               Action: [bedrock:InvokeModel]
               Resource: "*"
+            - Effect: Allow
+              Action: [bedrock-agentcore:CreateEvent, bedrock-agentcore:ListEvents, bedrock-agentcore:DeleteEvent]
+              Resource: !Sub "arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:memory/*"
       Events:
         Any:
           Type: HttpApi

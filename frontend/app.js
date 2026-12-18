@@ -253,8 +253,13 @@ function renderDraft() {
   $("#engine").className = ai ? "tag ai" : "tag";
   const notes = [];
   if (draft.llm === "bedrock" && ex.fallback) notes.push("The AI model didn't answer, so simple rules made this draft. Check every field.");
-  if (loc.status === "unknown") notes.push("No known place found in your report. Choose the location.");
-  if (loc.status === "ambiguous") notes.push(`This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
+  const remembered = draft.remembered_places || [];
+  if (remembered.length) {
+    const r = remembered[0];
+    notes.push(`🧠 Remembered: crews called <b>"${esc(r.phrase)}"</b> the <b>${esc(r.name)}</b> before` +
+      `${r.last_by ? ` (confirmed by ${esc(r.last_by)}${r.times > 1 ? `, ${r.times} times` : ""})` : ""}. Check the location below.`);
+  } else if (loc.status === "unknown") notes.push("No known place found in your report. Choose the location.");
+  if (loc.status === "ambiguous" && !remembered.length) notes.push(`This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
   const same = draft.link_candidates.filter((l) => l.same_category && !l.would_reopen);
   const reopen = draft.link_candidates.find((l) => l.same_category && l.would_reopen);
   const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);
@@ -266,7 +271,12 @@ function renderDraft() {
   } else if (reopen) notes.push("A resolved issue of this kind exists here. Choose it under \"Add to\" to reopen it, or keep \"A new issue\".");
   $("#review-notes").innerHTML = notes.map((n) => `<p class="note">${n}</p>`).join("");
 
-  fillSelect($("#f-location"), [["", "Choose a location…"], ...locations.map((l) => [l.location_id, l.name])], loc.location_id || "");
+  fillSelect($("#f-location"), [["", "Choose a location…"], ...locations.map((l) => [l.location_id, l.name])],
+    loc.location_id || draft.suggested_location_id || "");
+  // Unrecognised place name: let the worker teach it (only for names the agent doesn't already know).
+  const teach = !loc.location_id && !remembered.length && !!draft.place_phrase;
+  $("#phrase-row").hidden = !teach;
+  $("#f-phrase").value = teach ? draft.place_phrase : "";
   fillSelect($("#f-issue"), [["", "A new issue"], ...draft.link_candidates.map((l) =>
     [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])],
     preselect);
@@ -309,8 +319,11 @@ $("#review").addEventListener("submit", (e) => {
         observation: $("#f-observation").value.trim(), action_taken: $("#f-action").value.trim(),
         action_time: $("#f-time").value.trim(), remaining_concern: $("#f-concern").value.trim(),
         status: $("#f-status").value, author: author(), source_text: draft.source_text,
+        place_phrase: $("#phrase-row").hidden ? "" : $("#f-phrase").value.trim(),
       });
-      toast(`Saved to "${saved.issue.title}"`);
+      toast(saved.learned
+        ? `Saved. 🧠 The agent will now recognise "${saved.learned.phrase}" as ${saved.learned.location_name}.`
+        : `Saved to "${saved.issue.title}"`);
       $("#review").hidden = true; $("#report-text").value = ""; draft = null;
       loadHandover();
     } catch (err) { toast(err.message, true); }

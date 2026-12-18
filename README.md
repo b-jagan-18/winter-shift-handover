@@ -7,6 +7,7 @@ Winter conditions span shifts. A night crew salts an icy entrance and goes home;
 - **Report** in plain text; the agent drafts a structured record (place, condition, action, time, concern, status).
 - **Review**: the worker confirms or corrects; nothing is saved before that. Uncertain place names are offered as choices, never merged silently.
 - **Hand over**: open issues first (repeat problems boosted), recent changes, earlier history, suggested checks.
+- **Remember**: when a crew uses a place name the agent doesn't know, it learns it after the worker confirms the location, and suggests it next time (Amazon Bedrock AgentCore Memory, with a DynamoDB copy).
 - **Ask**: "What's still open near the loading bay?" Answers come only from saved reports, with the reports shown. No record means "I don't know".
 
 **Live demo:** https://main.d1tuesire5nrii.amplifyapp.com

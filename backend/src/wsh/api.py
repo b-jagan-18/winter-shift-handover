@@ -47,8 +47,11 @@ def get_service() -> HandoverService:
     if _service is None:
         from .store import DynamoStore, InMemoryStore
 
+        from .memory import make_memory
+
         store = DynamoStore() if os.environ.get("TABLE_NAME") else InMemoryStore()
-        _service = HandoverService(store, load_locations(), make_llm())
+        memory = make_memory(store.table if isinstance(store, DynamoStore) else None)
+        _service = HandoverService(store, load_locations(), make_llm(), memory)
     return _service
 
 

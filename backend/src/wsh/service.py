@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from .locations import LocationDirectory
+from .memory import InMemoryMemory, PlaceMemory, clean_phrase, extract_place_phrase
 from .models import (
     CATEGORIES, MAX_TEXT, STATUSES, Conflict, Issue, NotFound, StaleWrite, Update, ValidationError, now_iso,
 )
@@ -46,21 +47,38 @@ def _stamp_after(previous: str) -> str:
 
 
 class HandoverService:
-    def __init__(self, store, locations: LocationDirectory, llm):
+    def __init__(self, store, locations: LocationDirectory, llm, memory: PlaceMemory | None = None):
         self.store = store
         self.locations = locations
         self.llm = llm
+        self.memory = memory or PlaceMemory([InMemoryMemory()])
 
     # ---------- reporting ----------
     def draft_report(self, text) -> dict:
         text = _clean_text(text)
         extraction = self.llm.extract_report(text)
         resolution = self.locations.resolve(text)
+        location = resolution.to_dict()
+        place_phrase, remembered = "", []
+        if resolution.status != "matched":
+            # Unknown or unsure place: offer what the agent remembers, and the words to remember.
+            place_phrase = extract_place_phrase(text)
+            remembered = [
+                {**r, "name": self.locations.name_of(r["location_id"])}
+                for r in self.memory.recall(text) if self.locations.get(r["location_id"])
+            ]
+            known = {c["location_id"] for c in location["candidates"]}
+            location["candidates"] = [
+                {"location_id": r["location_id"], "name": r["name"], "score": 1.0, "matched": r["phrase"], "source": "memory"}
+                for r in remembered if r["location_id"] not in known
+            ] + location["candidates"]
+            if location["status"] == "unknown" and remembered:
+                location["status"] = "remembered"
         missing = []
         if resolution.status != "matched":
             missing.append("location")
         links = []
-        for cand in resolution.candidates:
+        for cand in location["candidates"]:
             for issue in self.store.list_issues():
                 if issue.location_id != cand["location_id"]:
                     continue
@@ -80,7 +98,10 @@ class HandoverService:
         return {
             "source_text": text,
             "extraction": extraction,
-            "location": resolution.to_dict(),
+            "location": location,
+            "remembered_places": remembered,
+            "suggested_location_id": remembered[0]["location_id"] if len({r["location_id"] for r in remembered}) == 1 else None,
+            "place_phrase": place_phrase,
             "link_candidates": links,
             "missing_fields": missing,
             # The worker must look at it before saving if anything is uncertain.
@@ -144,8 +165,27 @@ class HandoverService:
         issue = self._write_with_retry(load, apply)
         self.store.add_update(update)
         result = {"issue": issue.to_dict(), "update": update.to_dict()}
+        learned = self._learn_place(payload.get("place_phrase"), location_id, author)
+        if learned:
+            result["learned"] = learned
         self.store.remember_request(request_id, result)
         return result
+
+    def _learn_place(self, phrase, location_id: str, author: str) -> dict | None:
+        """Remember the worker's name for a place, only if the agent didn't already know it.
+        Never blocks a save: a memory failure is logged and ignored."""
+        phrase = clean_phrase(phrase)
+        if not phrase:
+            return None
+        known = self.locations.resolve(phrase)
+        if known.status == "matched":
+            return None  # already an official name or alias
+        if any(r["phrase"] == phrase and r["location_id"] == location_id for r in self.memory.recall(phrase)):
+            return None  # already remembered for this place
+        if not self.memory.learn(phrase, location_id, author):
+            return None
+        return {"phrase": phrase, "location_id": location_id, "location_name": self.locations.name_of(location_id),
+                "memory": self.memory.name}
 
     def _write_with_retry(self, load, apply, attempts: int = 5) -> Issue:
         """Read, change and save an issue; if another worker saved it in between, start again from
