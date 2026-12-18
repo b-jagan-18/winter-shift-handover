@@ -109,6 +109,18 @@ Teammates commit their own files (test reports, writeup, screenshots) from their
 | Sun 20, by 8 AM | Final deploy, reseed demo data, README screenshot | Final smoke test on the live URL | Upload video (unlisted), open it signed out, submit the form | **Submitted by 8 AM** |
 | Sun 20, 8 AM to midnight | Buffer only: fix only if something is broken | | | Form closes at midnight |
 
+## Sat 19 morning: AgentCore Memory (stretch, agreed 18 Dec)
+
+Checked 18 Dec: the AgentCore control API answers in ap-south-1 for our account (`list_memories` works).
+
+Design, kept behind a flag (`AGENT_MEMORY=agentcore`) so the demo never depends on it:
+1. One memory resource (`create_memory`, semantic strategy) created by a setup script; its id goes in a Lambda env var.
+2. **Learning:** when a worker confirms a location the matcher was unsure about ("back gate by the mess" -> Mess Ramp), save that as an event (`create_event`) with the phrase and the confirmed place.
+3. **Recall:** when a new report has no exact place match, `retrieve_memory_records` with the report text; learned places become *candidates* the worker still confirms (never a silent merge).
+4. Fallback: any AgentCore error means today's behaviour (fuzzy match + ask).
+5. Tests with a stubbed client; one live check; a line in the video ("it learned that crews call this the back gate").
+Stop by noon whatever state it is in; the 6 PM feature freeze stays.
+
 ## Launch (deploy) steps
 
 1. Install AWS CLI v2 and AWS SAM CLI; `aws configure` with the team account (budget alarm on first).
