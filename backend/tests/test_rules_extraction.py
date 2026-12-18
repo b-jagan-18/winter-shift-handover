@@ -1,0 +1,46 @@
+"""The rule-based fallback is what crews see whenever Bedrock is unavailable, so its output must be clean."""
+import pytest
+
+from wsh.llm import RuleBasedLLM
+
+rules = RuleBasedLLM()
+
+CASES = [
+    ("North doors are slippery again. We sanded them at 21:15 but salt is running out.",
+     dict(category="slippery_surface", observation="North doors are slippery again", action_taken="Sanded them",
+          action_time="21:15", remaining_concern="Salt is running out", suggested_status="open")),
+    ("north doors slippery again we sanded them at 21:15 but salt running out",
+     dict(observation="North doors slippery again", action_taken="Sanded them", action_time="21:15",
+          remaining_concern="Salt running out", suggested_status="open")),
+    ("Thick fog at the loading bay, can't see the vans. Put out cones at 5:40 am.",
+     dict(category="low_visibility", action_taken="Put out cones", action_time="5:40 am",
+          remaining_concern="", suggested_status="monitoring")),
+    ("Mess ramp icy, sanded at 7:00",
+     dict(observation="Mess ramp icy", action_taken="Sanded", action_time="7:00", suggested_status="monitoring")),
+    ("Pipe frozen in the hostel C washroom, wrapped it and called the plumber at 10 am, still no water",
+     dict(category="plumbing", observation="Pipe frozen in the hostel C washroom",
+          action_taken="Wrapped it and called the plumber", remaining_concern="Still no water", suggested_status="open")),
+    ("Main walkway is dry now, all clear.", dict(action_taken="", suggested_status="resolved")),
+    ("Hostel B geyser still gives cold water after the electrician left. Students complaining.",
+     dict(category="heating", action_taken="", remaining_concern="Students complaining", suggested_status="open")),
+]
+
+
+@pytest.mark.parametrize("text,expected", CASES, ids=[c[0][:30] for c in CASES])
+def test_rule_extraction(text, expected):
+    out = rules.extract_report(text)
+    for key, value in expected.items():
+        assert out[key] == value, f"{key}: {out[key]!r} != {value!r}"
+
+
+def test_mentions_and_two_concerns():
+    out = rules.extract_report("North entrance is icy again. We salted it around 6:30, but it was slippery "
+                               "by the end of the shift. Salt supplies are low.")
+    assert out["also_mentions"] == ["supplies"]
+    assert out["remaining_concern"] == "It was slippery by the end of the shift; Salt supplies are low"
+
+
+@pytest.mark.parametrize("text", ["", "   ", "!!!", "a" * 2000, "12:30", "salted"])
+def test_odd_input_never_crashes(text):
+    out = rules.extract_report(text)
+    assert set(out) >= {"category", "observation", "action_taken", "action_time", "remaining_concern", "suggested_status"}

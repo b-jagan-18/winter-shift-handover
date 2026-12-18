@@ -6,7 +6,24 @@ $Region = "ap-south-1"
 $root = Split-Path -Parent $PSScriptRoot
 $zip = Join-Path $env:TEMP "wsh-frontend.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path (Join-Path $root "frontend\*") -DestinationPath $zip
+# Copy the site to a temp folder and stamp asset links with a version, so browsers and the CDN
+# never mix an old app.js with a new index.html.
+$stage = Join-Path $env:TEMP "wsh-frontend-stage"
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+Copy-Item -Recurse (Join-Path $root "frontend") $stage
+$version = Get-Date -Format "yyyyMMddHHmmss"
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$index = Join-Path $stage "index.html"
+$html = [IO.File]::ReadAllText($index, $utf8)
+foreach ($name in @("style.css", "config.js", "app.js")) {
+    $base = [IO.Path]::GetFileNameWithoutExtension($name)
+    $ext = [IO.Path]::GetExtension($name)
+    $versioned = "$base.$version$ext"
+    Rename-Item (Join-Path $stage $name) $versioned
+    $html = $html.Replace("`"$name`"", "`"$versioned`"")
+}
+[IO.File]::WriteAllText($index, $html, $utf8)
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 
 $d = aws amplify create-deployment --app-id $AppId --branch-name main --region $Region --output json | ConvertFrom-Json
 Invoke-WebRequest -Uri $d.zipUploadUrl -Method Put -InFile $zip -ContentType "application/zip" -UseBasicParsing | Out-Null

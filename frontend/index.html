@@ -2,81 +2,152 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2a4a">
+  <meta name="description" content="Winter Shift Handover: keep winter safety and maintenance issues from getting lost between crews.">
   <title>Winter Shift Handover</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9D%84%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Winter Shift Handover</h1>
-      <p class="sub">Pine Ridge Campus maintenance · fictional demo data</p>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">❄</span>
+      <div>
+        <h1>Winter Shift Handover</h1>
+        <p class="sub">Pine Ridge Campus maintenance · fictional demo data</p>
+      </div>
     </div>
-    <label class="who">You are <input id="author" value="Incoming crew" maxlength="80"></label>
+    <label class="who"><span>You are</span>
+      <input id="author" value="Incoming crew" maxlength="80" autocomplete="name" aria-label="Your name"></label>
   </header>
 
-  <nav>
-    <button data-tab="handover" class="active">Start of shift</button>
-    <button data-tab="report">Report a condition</button>
-    <button data-tab="issues">All issues</button>
-    <button data-tab="ask">Ask the agent</button>
+  <div id="offline" class="banner" hidden role="alert">
+    Can't reach the server. Your last screen is still shown; actions will work again once it's back.
+    <button id="retry" type="button">Retry</button>
+  </div>
+
+  <nav class="tabs" aria-label="Sections">
+    <button data-tab="handover" class="active" aria-current="page"><span class="ico" aria-hidden="true">🌅</span>Start of shift</button>
+    <button data-tab="report"><span class="ico" aria-hidden="true">✍️</span>Report</button>
+    <button data-tab="issues"><span class="ico" aria-hidden="true">📋</span>Issues <span id="open-count" class="count" hidden></span></button>
+    <button data-tab="ask"><span class="ico" aria-hidden="true">💬</span>Ask</button>
   </nav>
 
   <main>
-    <section id="handover" class="tab active">
-      <div class="row">
-        <h2>Handover</h2>
-        <label>Last <select id="hours"><option>8</option><option selected>12</option><option>24</option></select> hours</label>
-        <button id="make-handover" class="primary">Generate handover</button>
+    <!-- START OF SHIFT -->
+    <section id="handover" class="tab active" aria-labelledby="h-handover">
+      <div class="head">
+        <h2 id="h-handover">Handover for your shift</h2>
+        <div class="row">
+          <label class="inline">Changes in the last
+            <select id="hours" aria-label="Hours to look back"><option>8</option><option selected>12</option><option>24</option></select> h</label>
+          <button id="make-handover" class="ghost" type="button">Refresh</button>
+        </div>
       </div>
-      <div id="handover-out" class="muted">Press "Generate handover" to see what the last shift left for you.</div>
+      <div id="handover-out" aria-live="polite"><div class="skeleton"></div><div class="skeleton"></div></div>
     </section>
 
-    <section id="report" class="tab">
-      <h2>Report a condition</h2>
-      <p class="muted">Write what you saw and what you did. The agent drafts a record; nothing is saved until you confirm it.</p>
-      <textarea id="report-text" rows="4" maxlength="2000"
-        placeholder="North entrance is icy again. We salted it around 6:30, but it was slippery by the end of the shift. Salt supplies are low."></textarea>
-      <button id="draft" class="primary">Draft record</button>
-      <form id="review" hidden>
-        <h3>Check the draft</h3>
+    <!-- REPORT -->
+    <section id="report" class="tab" aria-labelledby="h-report">
+      <h2 id="h-report">Report a condition</h2>
+      <p class="muted">Say or write what you saw and what you did. The agent drafts a record; <b>nothing is saved until you confirm it.</b></p>
+      <div class="compose">
+        <textarea id="report-text" rows="4" maxlength="2000" aria-label="Your report"
+          placeholder="e.g. North entrance is icy again. We salted it around 6:30, but it was slippery by the end of the shift. Salt supplies are low."></textarea>
+        <button id="mic" class="mic" type="button" hidden aria-pressed="false" title="Speak your report">🎤</button>
+      </div>
+      <p id="mic-status" class="muted small" aria-live="polite"></p>
+      <div class="examples" aria-label="Example reports">
+        <span class="muted small">Try:</span>
+        <button type="button" class="chip" data-example="North doors are slippery again. We sanded them at 21:15 but salt is running out.">Icy entrance again</button>
+        <button type="button" class="chip" data-example="Hostel B geyser still gives cold water after the electrician left. Students complaining.">Geyser still cold</button>
+        <button type="button" class="chip" data-example="Thick fog at the loading bay, can't see the vans. Put out cones at 5:40 am.">Fog at loading bay</button>
+      </div>
+      <button id="draft" class="primary wide" type="button">Draft record</button>
+
+      <form id="review" hidden novalidate>
+        <div class="review-head">
+          <h3>Check the draft</h3>
+          <span id="engine" class="tag"></span>
+        </div>
         <div id="review-notes"></div>
-        <label>Location <select id="f-location" required></select></label>
-        <label>Add to <select id="f-issue"></select></label>
-        <label>Type <select id="f-category"></select></label>
-        <label>What you saw <input id="f-observation" required maxlength="300"></label>
-        <label>Action taken <input id="f-action" maxlength="300"></label>
-        <label>Time of action <input id="f-time" maxlength="40"></label>
-        <label>Still a concern <input id="f-concern" maxlength="300"></label>
-        <label>Status after this <select id="f-status">
-          <option value="open">Open: needs attention</option>
-          <option value="monitoring">Monitoring: treated, keep an eye on it</option>
-          <option value="resolved">Resolved</option>
-        </select></label>
-        <div class="row"><button type="submit" class="primary">Confirm and save</button>
-          <button type="button" id="discard">Discard</button></div>
+        <div class="grid">
+          <label>Location <select id="f-location" required></select></label>
+          <label>Add to <select id="f-issue"></select></label>
+          <label>Type <select id="f-category"></select></label>
+          <label>Status after this <select id="f-status">
+            <option value="open">Open: needs attention</option>
+            <option value="monitoring">Monitoring: treated, keep an eye on it</option>
+            <option value="resolved">Resolved</option>
+          </select></label>
+          <label class="span2">What you saw <input id="f-observation" required maxlength="300"></label>
+          <label>Action taken <input id="f-action" maxlength="300" placeholder="none"></label>
+          <label>Time of action <input id="f-time" maxlength="40" placeholder="e.g. 6:30"></label>
+          <label class="span2">Still a concern <input id="f-concern" maxlength="300" placeholder="none"></label>
+        </div>
+        <div class="row end">
+          <button type="button" id="discard" class="ghost">Discard</button>
+          <button type="submit" class="primary">Confirm and save</button>
+        </div>
       </form>
     </section>
 
-    <section id="issues" class="tab">
-      <div class="row"><h2>Issues</h2>
-        <select id="issue-filter"><option value="">All</option><option value="open">Open</option>
-          <option value="monitoring">Monitoring</option><option value="resolved">Resolved</option></select></div>
-      <div id="issue-list"></div>
+    <!-- ISSUES -->
+    <section id="issues" class="tab" aria-labelledby="h-issues">
+      <div class="head">
+        <h2 id="h-issues">All issues</h2>
+        <div class="seg" role="group" aria-label="Filter by status">
+          <button type="button" data-filter="" class="on">All</button>
+          <button type="button" data-filter="open">Open</button>
+          <button type="button" data-filter="monitoring">Monitoring</button>
+          <button type="button" data-filter="resolved">Resolved</button>
+        </div>
+      </div>
+      <div id="issue-list" aria-live="polite"></div>
     </section>
 
-    <section id="ask" class="tab">
-      <h2>Ask the agent</h2>
-      <p class="muted">Answers come only from saved reports, with the reports shown.</p>
-      <div class="row"><input id="question" maxlength="2000" placeholder="What's still open near the loading area?">
-        <button id="ask-btn" class="primary">Ask</button></div>
-      <div id="answer"></div>
+    <!-- ASK -->
+    <section id="ask" class="tab" aria-labelledby="h-ask">
+      <h2 id="h-ask">Ask the agent</h2>
+      <p class="muted">Answers come only from saved reports, and show which reports they used. If nothing was reported, it says so.</p>
+      <form id="ask-form" class="row ask">
+        <input id="question" maxlength="2000" placeholder="What's still open near the loading area?" aria-label="Your question">
+        <button id="ask-btn" class="primary" type="submit">Ask</button>
+      </form>
+      <div class="examples">
+        <span class="muted small">Try:</span>
+        <button type="button" class="chip" data-question="Has the north entrance been reported before?">North entrance before?</button>
+        <button type="button" class="chip" data-question="What's still open near the loading bay?">Open near loading bay?</button>
+        <button type="button" class="chip" data-question="Did anyone fix the swimming pool heater?">Pool heater fixed?</button>
+      </div>
+      <div id="answer" aria-live="polite"></div>
     </section>
   </main>
 
-  <dialog id="issue-dialog"><div id="issue-detail"></div>
-    <form method="dialog"><button>Close</button></form></dialog>
-  <div id="toast" role="status"></div>
+  <footer class="foot muted small">
+    The app knows only what workers report. It does not monitor anything live. Built on AWS for Winter Hacks 2026.
+  </footer>
+
+  <dialog id="issue-dialog" aria-labelledby="issue-title">
+    <div id="issue-detail"></div>
+    <form method="dialog" class="row end"><button class="ghost">Close</button></form>
+  </dialog>
+
+  <dialog id="status-dialog" aria-labelledby="status-title">
+    <form id="status-form" method="dialog">
+      <h3 id="status-title">Update issue</h3>
+      <p id="status-issue" class="muted"></p>
+      <label>Note for the next crew (optional)
+        <textarea id="status-note" rows="3" maxlength="500" placeholder="e.g. Checked at 7 AM, steps dry, sand still down."></textarea></label>
+      <div class="row end">
+        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+        <button id="status-ok" value="ok" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <script src="config.js"></script>
   <script src="app.js"></script>

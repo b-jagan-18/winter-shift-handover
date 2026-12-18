@@ -14,6 +14,14 @@ Parameters:
     Type: String
     Default: "*"
     Description: Set to the frontend URL after it is hosted
+  EnableWebCdn:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Host the web page on S3 + CloudFront (needs a verified AWS account)
+
+Conditions:
+  WebCdn: !Equals [!Ref EnableWebCdn, "true"]
 
 Globals:
   Function:
@@ -75,8 +83,77 @@ Resources:
             Path: /{proxy+}
             Method: ANY
 
+  # ---------- Web page: private S3 bucket behind CloudFront ----------
+  WebBucket:
+    Condition: WebCdn
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  WebOriginAccess:
+    Condition: WebCdn
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-web"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  WebDistribution:
+    Condition: WebCdn
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Winter Shift Handover web page
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebOriginAccess.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          # Managed "CachingDisabled": the site is tiny, and every visitor always gets the latest deploy.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          # Managed "SecurityHeadersPolicy": HSTS, nosniff, frame options, referrer policy.
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+
+  WebBucketPolicy:
+    Condition: WebCdn
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${WebBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}"
+
 Outputs:
   ApiUrl:
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
   TableName:
     Value: !Ref IssuesTable
+  WebUrl:
+    Condition: WebCdn
+    Value: !Sub "https://${WebDistribution.DomainName}"
+  WebBucketName:
+    Condition: WebCdn
+    Value: !Ref WebBucket

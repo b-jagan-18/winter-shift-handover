@@ -91,7 +91,8 @@ class Issue:
     @property
     def priority(self) -> int:
         repeat_bonus = 2 if self.report_count >= 2 else 0
-        return CATEGORY_WEIGHT.get(self.category, 1) + repeat_bonus
+        untreated_bonus = 1 if self.status == "open" else 0  # open outranks "treated, monitoring"
+        return CATEGORY_WEIGHT.get(self.category, 1) + repeat_bonus + untreated_bonus
 
 
 class ValidationError(ValueError):

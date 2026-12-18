@@ -25,43 +25,84 @@ CATEGORY_WORDS = [
     ("supplies", r"\b(salt|sand|grit|blanket\w*|fuel|stock|supplies|supply)\b"),
 ]
 ACTION_RE = re.compile(
-    r"\b(we |i )?(salted|sanded|gritted|cleared|swept|fixed|repaired|replaced|restarted|"
-    r"reset|checked|cordoned|taped off|put up a sign|placed a sign|called|reported|restocked)\b[^.;]*",
+    r"\b(?:we |i |crew )?(?:have |had )?(salted|sanded|gritted|spread (?:salt|sand|grit)|cleared|swept|shovell?ed|"
+    r"fixed|repaired|replaced|restarted|reset|checked|inspected|cordoned(?: off)?|taped off|blocked off|closed|"
+    r"put (?:up|out|down)|placed|switched on|turned on|called|informed|reported|restocked|drained|thawed|wrapped)\b",
     re.I,
 )
-TIME_RE = re.compile(r"\b(\d{1,2}[:.]\d{2}\s?(am|pm)?|\d{1,2}\s?(am|pm))\b", re.I)
-STILL_OPEN_RE = re.compile(r"\b(again|still|remains?|keeps?|not (fixed|working)|low|running out)\b", re.I)
-RESOLVED_RE = re.compile(r"\b(resolved|all clear|now dry|back to normal|working now|no longer)\b", re.I)
-CONCERN_RE = re.compile(r"\b(but|however|still|low|running out)\b[^.]*", re.I)
+CLAUSE_END_RE = re.compile(r"\s*(?:,|;|\.|!|\?|\s-\s|\bbut\b|\bhowever\b|\bthough\b|\band (?:it|the|salt|sand)\b)", re.I)
+TIME_RE = re.compile(r"\b(\d{1,2}[:.]\d{2}\s?(?:am|pm)?|\d{1,2}\s?(?:am|pm)|noon|midnight)\b", re.I)
+TIME_TAIL_RE = re.compile(r"\s+(?:at|around|by|about)\s+(?:\d{1,2}[:.]\d{2}\s?(?:am|pm)?|\d{1,2}\s?(?:am|pm)|noon|midnight)\s*$", re.I)
+STILL_OPEN_RE = re.compile(r"\b(again|still|remains?|keeps?|not (?:fixed|working)|low|running out|out of)\b", re.I)
+RESOLVED_RE = re.compile(r"\b(resolved|all clear|now dry|back to normal|working now|no longer|fixed now)\b", re.I)
+CONTRAST_RE = re.compile(r"\b(?:but|however|though)\b\s*(.+?)(?=[.;!?]|$)", re.I)
+CONCERN_WORDS_RE = re.compile(r"\b(still|low|running out|out of|again|not working|complain\w*|danger\w*|risk\w*)\b", re.I)
 
 
 def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
 
 
+def _tidy(s: str) -> str:
+    s = re.sub(r"\s+", " ", s).strip(" ,;.-")
+    return s[:1].upper() + s[1:] if s else s
+
+
 class RuleBasedLLM:
+    """Deterministic extraction: no network, no randomness. Good enough to demo offline; Bedrock is better."""
+
     name = "rule-based"
 
     def extract_report(self, text: str) -> dict:
         categories = [c for c, pat in CATEGORY_WORDS if re.search(pat, text, re.I)]
         category = categories[0] if categories else "other"
-        action = ACTION_RE.search(text)
+        sentences = _sentences(text) or [text]
+
+        # Action: from the action verb to the end of its clause, without the trailing time.
+        action_text = ""
+        m = ACTION_RE.search(text)
+        if m:
+            rest = text[m.start():]
+            end = CLAUSE_END_RE.search(rest, len(m.group(0)))
+            clause = rest[: end.start()] if end else rest
+            clause = re.sub(r"^(?:we|i|crew)\s+(?:have\s+|had\s+)?", "", clause.strip(), flags=re.I)
+            action_text = _tidy(TIME_TAIL_RE.sub("", clause))
+
         when = TIME_RE.search(text)
-        concern = CONCERN_RE.search(text)
+
+        # Observation: the first sentence, cut before the action if they share one.
+        first = sentences[0]
+        if m and m.start() < len(first) and text.find(first) <= m.start():
+            before = first[: m.start() - text.find(first)]
+            if len(before.strip(" ,;")) >= 8:
+                first = before
+        observation = _tidy(first)
+
+        # Concern: what follows "but/however", plus later sentences with worry words.
+        concerns = [_tidy(c) for c in CONTRAST_RE.findall(text)]
+        for still in re.finditer(r"\b(?:still|no longer)\b[^.;,!?]*", text, re.I):
+            phrase = _tidy(still.group(0))
+            if phrase.lower() not in observation.lower() and not any(phrase.lower() in c.lower() for c in concerns):
+                concerns.append(phrase)
+        for s in sentences[1:]:
+            if CONCERN_WORDS_RE.search(s) and not any(_tidy(s).lower() in c.lower() or c.lower() in s.lower() for c in concerns):
+                if not (m and ACTION_RE.match(s.strip(), 0) and not CONTRAST_RE.search(s)):
+                    concerns.append(_tidy(s))
+        concerns = [c for c in concerns if c and c.lower() != observation.lower()]
+
         if RESOLVED_RE.search(text) and not STILL_OPEN_RE.search(text):
             status = "resolved"
-        elif action and not STILL_OPEN_RE.search(text):
+        elif m and not STILL_OPEN_RE.search(text):
             status = "monitoring"
         else:
             status = "open"
-        first = _sentences(text)[0] if _sentences(text) else text
         return {
             "category": category,
             "also_mentions": categories[1:],
-            "observation": first[:300],
-            "action_taken": action.group(0).strip()[:200] if action else "",
-            "action_time": when.group(0) if when else "",
-            "remaining_concern": concern.group(0).strip()[:200] if concern else "",
+            "observation": observation[:300],
+            "action_taken": action_text[:200],
+            "action_time": when.group(1).strip() if when else "",
+            "remaining_concern": "; ".join(concerns)[:300],
             "suggested_status": status,
         }
 
@@ -70,22 +111,54 @@ class RuleBasedLLM:
         if n == 0:
             return {"summary": "No open issues on record. Nothing was handed over.", "cites": []}
         top = sections["unresolved"][0]
-        return {
-            "summary": (
-                f"{n} open issue{'s' if n != 1 else ''}. Most urgent: {top['title']} at "
-                f"{top['location_name']} (reported {top['report_count']} time"
-                f"{'s' if top['report_count'] != 1 else ''})."
-            ),
-            "cites": [top["latest_update_id"]] if top.get("latest_update_id") else [],
-        }
+        times = _times(top["report_count"])
+        parts = [f"{n} issue{'s' if n != 1 else ''} still need{'s' if n == 1 else ''} attention.",
+                 f"Start with {top['title']} at {top['location_name']}, reported {times}."]
+        if top.get("last_action"):
+            parts.append(f"Last action: {top['last_action'].rstrip('.')}.")
+        if top.get("last_concern"):
+            parts.append(f"Concern: {top['last_concern'].rstrip('.')}.")
+        return {"summary": " ".join(parts), "cites": [top["latest_update_id"]] if top.get("latest_update_id") else []}
 
     def answer(self, question: str, records: list[dict]) -> dict:
         if not records:
             return {"answer": "", "cites": []}
-        lines = []
-        for r in records[:5]:
-            lines.append(f"{r['location_name']}: {r['observation']} (status {r['status_after']}, {r['created_at']})")
-        return {"answer": "From the saved reports:\n" + "\n".join(lines), "cites": [r["update_id"] for r in records[:5]]}
+        by_issue: dict[str, list[dict]] = {}
+        for r in records:
+            by_issue.setdefault(r["issue_id"], []).append(r)
+        lines, cites = [], []
+        for ups in list(by_issue.values())[:3]:
+            ups = sorted(ups, key=lambda u: u["created_at"])
+            latest = ups[-1]
+            status = STATUS_WORDS.get(latest.get("issue_status", latest["status_after"]), latest["status_after"])
+            line = (f"{latest.get('issue_title') or latest['observation']} ({latest['location_name']}) is {status}. "
+                    f"Reported {_times(len(ups))}; latest on {ist(latest['created_at'])}: {latest['observation'].rstrip('.')}.")
+            if latest.get("action_taken"):
+                line += f" Action: {latest['action_taken'].rstrip('.')}."
+            lines.append(line)
+            cites.extend(u["update_id"] for u in ups)
+        return {"answer": "\n".join(lines), "cites": cites}
+
+
+STATUS_WORDS = {"open": "still open", "monitoring": "treated and being monitored", "resolved": "resolved"}
+
+
+def _times(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def ist(iso: str) -> str:
+    """'2026-12-18T02:30:22+00:00' -> '18 Dec, 8:00 AM IST'."""
+    from datetime import datetime, timedelta, timezone
+
+    try:
+        dt = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return str(iso)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt = dt.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    return f"{dt.day} {dt:%b}, {dt.hour % 12 or 12}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'} IST"
 
 
 EXTRACT_PROMPT = """You turn a winter maintenance worker's shift report into a draft record.

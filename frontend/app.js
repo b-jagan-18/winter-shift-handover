@@ -1,96 +1,201 @@
+"use strict";
 const API = window.WSH_API || "/api";
 const CATEGORIES = {
   slippery_surface: "Slippery surface (ice, frost)", low_visibility: "Low visibility (fog)",
   heating: "Heating / hot water", plumbing: "Frozen or burst pipes", supplies: "Supplies running low",
   lighting: "Lighting", other: "Other",
 };
-const $ = (s) => document.querySelector(s);
+const CATEGORY_ICON = {
+  slippery_surface: "🧊", low_visibility: "🌫️", heating: "🔥", plumbing: "🚰", supplies: "📦", lighting: "💡", other: "📝",
+};
+const STATUS_LABEL = { open: "Open", monitoring: "Monitoring", resolved: "Resolved" };
+
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const when = (iso) => iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) + " IST" : "";
-const badge = (s) => `<span class="badge ${esc(s)}">${esc(s)}</span>`;
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " IST";
+}
+function ago(iso) {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATUS_LABEL[s] || s)}</span>`;
+
 let locations = [];
 let draft = null;
+let issueFilter = "";
 
+// ---------- network ----------
 async function api(method, path, body) {
-  const res = await fetch(API + path, {
-    method, headers: { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(API + path, {
+      method, headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    $("#offline").hidden = false;
+    throw new Error("Can't reach the server. Check your connection and try again.");
+  }
+  $("#offline").hidden = true;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(data.error ? capitalise(data.error) + "." : `Something went wrong (${res.status}). Try again.`);
   return data;
 }
+const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+let toastTimer;
 function toast(msg, bad) {
   const t = $("#toast");
-  t.textContent = msg; t.className = bad ? "show bad" : "show";
-  setTimeout(() => (t.className = ""), 3500);
+  t.textContent = msg;
+  t.className = bad ? "show bad" : "show";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = ""), bad ? 5000 : 3000);
+}
+async function busy(btn, fn) {
+  if (btn.disabled) return;
+  const label = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spin" aria-hidden="true"></span>${btn.dataset.busy || "Working…"}`;
+  try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = label; }
 }
 
-function busy(btn, on) { btn.disabled = on; btn.dataset.label ??= btn.textContent; btn.textContent = on ? "Working…" : btn.dataset.label; }
+// ---------- name (kept on this device) ----------
+try { const saved = localStorage.getItem("wsh-author"); if (saved) $("#author").value = saved; } catch { /* private mode */ }
+$("#author").addEventListener("change", () => { try { localStorage.setItem("wsh-author", $("#author").value.trim()); } catch { /* ignore */ } });
+const author = () => $("#author").value.trim() || "Anonymous";
 
 // ---------- tabs ----------
-document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll("nav button, .tab").forEach((e) => e.classList.remove("active"));
-  b.classList.add("active"); $("#" + b.dataset.tab).classList.add("active");
-  if (b.dataset.tab === "issues") loadIssues();
-}));
+function showTab(name) {
+  $$(".tabs button").forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  $$(".tab").forEach((t) => t.classList.toggle("active", t.id === name));
+  if (name === "issues") loadIssues();
+  if (name === "handover") loadHandover();
+  window.scrollTo({ top: 0 });
+}
+$$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
-// ---------- handover ----------
+// ---------- shared rendering ----------
 function updateLine(u) {
-  return `<li><b>${esc(u.location_name)}</b> · ${esc(u.observation)}
-    ${u.action_taken ? `<br><span class="muted">Action: ${esc(u.action_taken)} ${esc(u.action_time)}</span>` : ""}
-    ${u.remaining_concern ? `<br><span class="warn">Concern: ${esc(u.remaining_concern)}</span>` : ""}
-    <br><span class="muted">${esc(u.author)} · ${when(u.created_at)} · ${badge(u.status_after)}</span></li>`;
+  const kind = u.kind === "status" ? "✔️" : "📝";
+  return `<li>
+    <div><span aria-hidden="true">${kind}</span> <b>${esc(u.location_name || "")}</b>${u.location_name ? " · " : ""}${esc(u.observation)}</div>
+    ${u.action_taken ? `<div class="muted">Action: ${esc(u.action_taken)}${u.action_time ? ` (${esc(u.action_time)})` : ""}</div>` : ""}
+    ${u.remaining_concern ? `<div class="warn">Concern: ${esc(u.remaining_concern)}</div>` : ""}
+    <div class="meta">${esc(u.author)} · ${when(u.created_at)} · ${badge(u.status_after)}</div></li>`;
 }
 
-$("#make-handover").addEventListener("click", async (e) => {
-  busy(e.target, true);
+function statusButtons(i) {
+  const btns = [`<button type="button" class="ghost" data-open="${esc(i.issue_id)}">History</button>`];
+  if (i.status === "open") btns.push(`<button type="button" class="ghost" data-status="${esc(i.issue_id)}" data-to="monitoring" data-title="${esc(i.title)}">Checked, keep watching</button>`);
+  if (i.status !== "resolved") btns.push(`<button type="button" class="ok" data-status="${esc(i.issue_id)}" data-to="resolved" data-title="${esc(i.title)}">Resolved</button>`);
+  else btns.push(`<button type="button" class="ghost" data-status="${esc(i.issue_id)}" data-to="open" data-title="${esc(i.title)}">Reopen</button>`);
+  return `<div class="row actions">${btns.join("")}</div>`;
+}
+
+// ---------- start of shift ----------
+let handoverSeq = 0;
+async function loadHandover() {
+  const seq = ++handoverSeq;
+  const out = $("#handover-out");
+  if (!out.dataset.loaded) out.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
   try {
     const h = await api("POST", "/handover", { hours: Number($("#hours").value) });
-    const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id).map((c) => `<li>${esc(c.check)}</li>`).join("");
-    $("#handover-out").innerHTML = `
-      <p class="summary">${esc(h.summary)}</p>
-      <h3>Unresolved (${h.unresolved.length})</h3>
-      ${h.unresolved.map((i) => `<div class="card">
-        <div class="row"><b>${esc(i.title)}</b> ${badge(i.status)} <span class="muted">${esc(i.location_name)} · reported ${i.report_count}×</span></div>
-        ${i.last_action ? `<div>Latest action: ${esc(i.last_action)}</div>` : ""}
-        ${i.last_concern ? `<div class="warn">Still a concern: ${esc(i.last_concern)}</div>` : ""}
-        ${checks(i.issue_id) ? `<ul class="checks">${checks(i.issue_id)}</ul>` : ""}
-        <div class="row"><button data-open="${esc(i.issue_id)}">History</button>
-          <button data-status="${esc(i.issue_id)}" data-to="monitoring">Checked, monitoring</button>
-          <button data-status="${esc(i.issue_id)}" data-to="resolved" class="primary">Resolved</button></div>
-      </div>`).join("") || "<p>Nothing open.</p>"}
-      <h3>Changes in the last ${esc($("#hours").value)} hours</h3>
-      <ul class="updates">${h.recent_changes.map(updateLine).join("") || "<li class='muted'>None</li>"}</ul>
-      <h3>Earlier history of open issues</h3>
-      <ul class="updates">${h.relevant_history.map(updateLine).join("") || "<li class='muted'>None</li>"}</ul>
-      <p class="muted">Generated ${when(h.generated_at)}. The app knows only what workers report; it does not monitor anything live.</p>`;
-  } catch (err) { toast(err.message, true); }
-  busy(e.target, false);
-});
+    if (seq !== handoverSeq) return;
+    out.dataset.loaded = "1";
+    renderHandover(h);
+    setOpenCount(h.unresolved.length);
+  } catch (err) {
+    if (seq !== handoverSeq) return;
+    if (!out.dataset.loaded) out.innerHTML = `<div class="empty">Couldn't load the handover. ${esc(err.message)}</div>`;
+    toast(err.message, true);
+  }
+}
+
+function renderHandover(h) {
+  const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
+  const hours = esc($("#hours").value);
+  $("#handover-out").innerHTML = `
+    <div class="summary"><div class="label">Summary for the incoming crew</div>${esc(h.summary)}</div>
+    <h3>Still needs attention <span class="muted">(${h.unresolved.length})</span></h3>
+    ${h.unresolved.map((i) => `<article class="card cat-${esc(i.category)}">
+      <div class="card-head"><span class="cat" aria-hidden="true">${CATEGORY_ICON[i.category] || "📝"}</span>
+        <div><b>${esc(i.title)}</b><div class="muted small">${esc(i.location_name)} · reported ${i.report_count}× · updated ${ago(i.updated_at)}</div></div>
+        ${badge(i.status)}</div>
+      ${i.last_action ? `<div>Latest action: ${esc(i.last_action)}</div>` : ""}
+      ${i.last_concern ? `<div class="warn">Concern: ${esc(i.last_concern)}</div>` : ""}
+      ${checks(i.issue_id).length ? `<ul class="checks">${checks(i.issue_id).map((c) => `<li>${esc(c.check)}</li>`).join("")}</ul>` : ""}
+      ${statusButtons(i)}
+    </article>`).join("") || `<div class="empty">✅ Nothing open. Enjoy the quiet shift.</div>`}
+    <details ${h.recent_changes.length ? "open" : ""}><summary>Changes in the last ${hours} hours (${h.recent_changes.length})</summary>
+      <ul class="updates">${h.recent_changes.map(updateLine).join("") || "<li class='muted'>No changes in this window.</li>"}</ul></details>
+    <details><summary>Earlier history of open issues (${h.relevant_history.length})</summary>
+      <ul class="updates">${h.relevant_history.map(updateLine).join("") || "<li class='muted'>No earlier history.</li>"}</ul></details>
+    <p class="muted small">Generated ${when(h.generated_at)}.</p>`;
+}
+
+$("#make-handover").addEventListener("click", (e) => busy(e.currentTarget, loadHandover));
+$("#hours").addEventListener("change", loadHandover);
+
+function setOpenCount(n) {
+  const c = $("#open-count");
+  c.textContent = n;
+  c.hidden = !n;
+}
+
+// ---------- status changes (dialog, not a browser pop-up) ----------
+function askStatus(title, to) {
+  const dlg = $("#status-dialog");
+  $("#status-title").textContent = to === "resolved" ? "Mark as resolved" : to === "open" ? "Reopen issue" : "Checked: keep watching";
+  $("#status-issue").textContent = title;
+  $("#status-note").value = "";
+  $("#status-ok").textContent = to === "resolved" ? "Mark resolved" : to === "open" ? "Reopen" : "Save";
+  dlg.showModal();
+  $("#status-note").focus();
+  return new Promise((resolve) => {
+    dlg.addEventListener("close", () => resolve(dlg.returnValue === "ok" ? $("#status-note").value.trim() : null), { once: true });
+  });
+}
 
 document.addEventListener("click", async (e) => {
   const open = e.target.closest("[data-open]");
   if (open) return showIssue(open.dataset.open);
   const st = e.target.closest("[data-status]");
-  if (st) {
-    const note = prompt(`Note for marking this ${st.dataset.to} (optional):`, "");
-    if (note === null) return;
+  if (!st) return;
+  const note = await askStatus(st.dataset.title, st.dataset.to);
+  if (note === null) return;
+  await busy(st, async () => {
     try {
       await api("POST", `/issues/${encodeURIComponent(st.dataset.status)}/status`,
-        { status: st.dataset.to, note, author: $("#author").value, request_id: crypto.randomUUID() });
-      toast(`Marked ${st.dataset.to}`);
-      $("#make-handover").click(); loadIssues();
+        { status: st.dataset.to, note, author: author(), request_id: uuid() });
+      toast(st.dataset.to === "resolved" ? "Marked resolved" : st.dataset.to === "open" ? "Reopened" : "Saved: keep watching");
     } catch (err) { toast(err.message, true); }
-  }
+  });
+  loadHandover();
+  if ($("#issues").classList.contains("active")) loadIssues();
 });
 
 async function showIssue(id) {
   try {
     const d = await api("GET", `/issues/${encodeURIComponent(id)}`);
-    $("#issue-detail").innerHTML = `<h2>${esc(d.issue.title)} ${badge(d.issue.status)}</h2>
-      <p class="muted">${esc(d.issue.location_name)} · ${esc(CATEGORIES[d.issue.category] || d.issue.category)}</p>
+    const i = d.issue;
+    $("#issue-detail").innerHTML = `<h2 id="issue-title">${CATEGORY_ICON[i.category] || ""} ${esc(i.title)} ${badge(i.status)}</h2>
+      <p class="muted">${esc(i.location_name)} · ${esc(CATEGORIES[i.category] || i.category)} · reported ${i.report_count}×</p>
       <ol class="timeline">${d.timeline.map(updateLine).join("")}</ol>`;
     $("#issue-dialog").showModal();
   } catch (err) { toast(err.message, true); }
@@ -98,15 +203,26 @@ async function showIssue(id) {
 
 // ---------- issues ----------
 async function loadIssues() {
+  const list = $("#issue-list");
+  if (!list.innerHTML) list.innerHTML = `<div class="skeleton"></div>`;
   try {
-    const status = $("#issue-filter").value;
-    const list = await api("GET", "/issues" + (status ? `?status=${status}` : ""));
-    $("#issue-list").innerHTML = list.map((i) => `<div class="card row">
-      <b>${esc(i.title)}</b> ${badge(i.status)} <span class="muted">${esc(i.location_name)} · updated ${when(i.updated_at)}</span>
-      <button data-open="${esc(i.issue_id)}">History</button></div>`).join("") || "<p class='muted'>No issues.</p>";
-  } catch (err) { toast(err.message, true); }
+    const all = await api("GET", "/issues");
+    setOpenCount(all.filter((i) => i.status !== "resolved").length);
+    const shown = issueFilter ? all.filter((i) => i.status === issueFilter) : all;
+    list.innerHTML = shown.map((i) => `<article class="card cat-${esc(i.category)}">
+      <div class="card-head"><span class="cat" aria-hidden="true">${CATEGORY_ICON[i.category] || "📝"}</span>
+        <div><b>${esc(i.title)}</b><div class="muted small">${esc(i.location_name)} · reported ${i.report_count}× · updated ${ago(i.updated_at)}</div></div>
+        ${badge(i.status)}</div>
+      ${statusButtons(i)}</article>`).join("") || `<div class="empty">No ${issueFilter ? esc(STATUS_LABEL[issueFilter].toLowerCase()) + " " : ""}issues.</div>`;
+  } catch (err) {
+    list.innerHTML = `<div class="empty">Couldn't load issues. ${esc(err.message)}</div>`;
+  }
 }
-$("#issue-filter").addEventListener("change", loadIssues);
+$$(".seg button").forEach((b) => b.addEventListener("click", () => {
+  $$(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+  issueFilter = b.dataset.filter;
+  loadIssues();
+}));
 
 // ---------- report ----------
 function fillSelect(sel, items, value) {
@@ -114,73 +230,154 @@ function fillSelect(sel, items, value) {
   if (value !== undefined) sel.value = value;
 }
 
-$("#draft").addEventListener("click", async (e) => {
+$$("[data-example]").forEach((b) => b.addEventListener("click", () => {
+  $("#report-text").value = b.dataset.example;
+  $("#report-text").focus();
+}));
+
+$("#draft").addEventListener("click", (e) => busy(e.currentTarget, async () => {
   const text = $("#report-text").value.trim();
-  if (!text) return toast("Write what you saw first.", true);
-  busy(e.target, true);
+  if (!text) { toast("Write or say what you saw first.", true); $("#report-text").focus(); return; }
   try {
+    if (!locations.length) locations = await api("GET", "/locations");
     draft = await api("POST", "/reports/draft", { text });
-    const ex = draft.extraction, loc = draft.location;
-    const notes = [];
-    if (ex.fallback) notes.push("The AI model was unavailable, so this draft came from simple rules. Check it carefully.");
-    if (loc.status === "unknown") notes.push("No known location found. Pick one below.");
-    if (loc.status === "ambiguous") notes.push(`This could be: ${loc.candidates.map((c) => esc(c.name)).join(" or ")}. Pick the right one.`);
-    if (draft.link_candidates.length) notes.push("Earlier reports exist for this place. Choose whether this adds to one of them.");
-    $("#review-notes").innerHTML = notes.map((n) => `<p class="warn">${n}</p>`).join("");
-    fillSelect($("#f-location"), [["", "Choose…"], ...locations.map((l) => [l.location_id, l.name])], loc.location_id || "");
-    const links = draft.link_candidates;
-    fillSelect($("#f-issue"), [["", "A new issue"], ...links.map((l) =>
-      [l.issue_id, `${l.title} (${l.location_name}, ${l.status}${l.would_reopen ? ", will reopen" : ""})`])],
-      links.find((l) => l.same_category && !l.would_reopen)?.issue_id || "");
-    fillSelect($("#f-category"), Object.entries(CATEGORIES), ex.category);
-    $("#f-observation").value = ex.observation || "";
-    $("#f-action").value = ex.action_taken || "";
-    $("#f-time").value = ex.action_time || "";
-    $("#f-concern").value = ex.remaining_concern || "";
-    $("#f-status").value = ex.suggested_status || "open";
-    $("#review").hidden = false;
+    draft.request_id = uuid(); // one id per draft: pressing Save twice can't save twice
+    renderDraft();
   } catch (err) { toast(err.message, true); }
-  busy(e.target, false);
-});
+}));
+
+function renderDraft() {
+  const ex = draft.extraction, loc = draft.location;
+  const ai = draft.llm === "bedrock" && !ex.fallback;
+  $("#engine").textContent = ai ? "AI draft · Amazon Bedrock" : "Draft by rules";
+  $("#engine").className = ai ? "tag ai" : "tag";
+  const notes = [];
+  if (draft.llm === "bedrock" && ex.fallback) notes.push("The AI model didn't answer, so simple rules made this draft. Check every field.");
+  if (loc.status === "unknown") notes.push("No known place found in your report. Choose the location.");
+  if (loc.status === "ambiguous") notes.push(`This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
+  const same = draft.link_candidates.filter((l) => l.same_category && !l.would_reopen);
+  const reopen = draft.link_candidates.find((l) => l.same_category && l.would_reopen);
+  const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);
+  let preselect = same[0]?.issue_id || "";
+  if (same.length) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
+  else if (reopen && saysAgain) {
+    preselect = reopen.issue_id;
+    notes.push(`You said it's back, so this will <b>reopen "${esc(reopen.title)}"</b> and keep its history. Choose "A new issue" if it's something different.`);
+  } else if (reopen) notes.push("A resolved issue of this kind exists here. Choose it under \"Add to\" to reopen it, or keep \"A new issue\".");
+  $("#review-notes").innerHTML = notes.map((n) => `<p class="note">${n}</p>`).join("");
+
+  fillSelect($("#f-location"), [["", "Choose a location…"], ...locations.map((l) => [l.location_id, l.name])], loc.location_id || "");
+  fillSelect($("#f-issue"), [["", "A new issue"], ...draft.link_candidates.map((l) =>
+    [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])],
+    preselect);
+  fillSelect($("#f-category"), Object.entries(CATEGORIES), ex.category in CATEGORIES ? ex.category : "other");
+  $("#f-observation").value = ex.observation || "";
+  $("#f-action").value = ex.action_taken || "";
+  $("#f-time").value = ex.action_time || "";
+  $("#f-concern").value = ex.remaining_concern || "";
+  $("#f-status").value = ex.suggested_status in STATUS_LABEL ? ex.suggested_status : "open";
+  $("#review").hidden = false;
+  $("#review").scrollIntoView({ behavior: "smooth", block: "start" });
+}
 
 $("#f-issue").addEventListener("change", () => {
   const link = draft?.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
-  if (link) { $("#f-location").value = locations.find((l) => l.name === link.location_name)?.location_id || ""; }
+  if (!link) return;
+  const loc = locations.find((l) => l.name === link.location_name);
+  if (loc) $("#f-location").value = loc.location_id;
+  $("#f-category").value = link.category;
+});
+$("#f-location").addEventListener("change", () => {
+  const link = draft?.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
+  const loc = locations.find((l) => l.location_id === $("#f-location").value);
+  if (link && loc && link.location_name !== loc.name) $("#f-issue").value = ""; // a different place is a different issue
 });
 
 $("#discard").addEventListener("click", () => { $("#review").hidden = true; draft = null; });
 
-$("#review").addEventListener("submit", async (e) => {
+$("#review").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!$("#f-location").value) return toast("Choose a location.", true);
-  const btn = e.submitter; busy(btn, true);
-  try {
-    const saved = await api("POST", "/updates", {
-      request_id: crypto.randomUUID(), issue_id: $("#f-issue").value || null,
-      location_id: $("#f-location").value, category: $("#f-category").value,
-      observation: $("#f-observation").value, action_taken: $("#f-action").value,
-      action_time: $("#f-time").value, remaining_concern: $("#f-concern").value,
-      status: $("#f-status").value, author: $("#author").value, source_text: draft?.source_text,
-    });
-    toast(`Saved to "${saved.issue.title}"`);
-    $("#review").hidden = true; $("#report-text").value = ""; draft = null;
-  } catch (err) { toast(err.message, true); }
-  busy(btn, false);
+  if (!$("#f-location").value) { toast("Choose a location.", true); $("#f-location").focus(); return; }
+  if (!$("#f-observation").value.trim()) { toast("Say what you saw.", true); $("#f-observation").focus(); return; }
+  const btn = e.submitter || $("#review button[type=submit]");
+  btn.dataset.busy = "Saving…";
+  return busy(btn, async () => {
+    try {
+      const saved = await api("POST", "/updates", {
+        request_id: draft.request_id, issue_id: $("#f-issue").value || null,
+        location_id: $("#f-location").value, category: $("#f-category").value,
+        observation: $("#f-observation").value.trim(), action_taken: $("#f-action").value.trim(),
+        action_time: $("#f-time").value.trim(), remaining_concern: $("#f-concern").value.trim(),
+        status: $("#f-status").value, author: author(), source_text: draft.source_text,
+      });
+      toast(`Saved to "${saved.issue.title}"`);
+      $("#review").hidden = true; $("#report-text").value = ""; draft = null;
+      loadHandover();
+    } catch (err) { toast(err.message, true); }
+  });
 });
 
-// ---------- ask ----------
-async function ask() {
-  const q = $("#question").value.trim();
-  if (!q) return;
-  const btn = $("#ask-btn"); busy(btn, true);
-  try {
-    const a = await api("POST", "/ask", { question: q });
-    $("#answer").innerHTML = `<p class="${a.grounded ? "" : "muted"}">${esc(a.answer).replace(/\n/g, "<br>")}</p>
-      ${a.sources.length ? `<h3>Based on these reports</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>` : ""}`;
-  } catch (err) { toast(err.message, true); }
-  busy(btn, false);
-}
-$("#ask-btn").addEventListener("click", ask);
-$("#question").addEventListener("keydown", (e) => e.key === "Enter" && ask());
+// ---------- voice reporting (browser speech recognition, where available) ----------
+(function setUpVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return; // button stays hidden; typing still works
+  const mic = $("#mic"), status = $("#mic-status"), box = $("#report-text");
+  const rec = new SR();
+  rec.lang = "en-IN";
+  rec.interimResults = true;
+  rec.continuous = true;
+  let listening = false, base = "";
+  mic.hidden = false;
 
-api("GET", "/locations").then((l) => (locations = l)).catch((err) => toast("Cannot reach the API: " + err.message, true));
+  const stop = () => { listening = false; mic.classList.remove("live"); mic.setAttribute("aria-pressed", "false"); };
+  mic.addEventListener("click", () => {
+    if (listening) { rec.stop(); return; }
+    base = box.value.trim() ? box.value.trim() + " " : "";
+    try { rec.start(); } catch { return; }
+    listening = true;
+    mic.classList.add("live");
+    mic.setAttribute("aria-pressed", "true");
+    status.textContent = "Listening… tap the mic again when you're done.";
+  });
+  rec.onresult = (ev) => {
+    let text = "";
+    for (const r of ev.results) text += r[0].transcript;
+    box.value = (base + text.trim()).slice(0, 2000);
+  };
+  rec.onerror = (ev) => {
+    stop();
+    status.textContent = ev.error === "not-allowed" || ev.error === "service-not-allowed"
+      ? "Microphone access is blocked. Allow it in the browser, or type instead."
+      : ev.error === "no-speech" ? "Didn't hear anything. Tap the mic and try again." : "Voice input stopped. You can type instead.";
+  };
+  rec.onend = () => {
+    if (!listening) return;
+    stop();
+    status.textContent = box.value.trim() ? "Got it. Check the text, then tap Draft record." : "";
+  };
+})();
+
+// ---------- ask ----------
+$("#ask-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#question").value.trim();
+  if (!q) { $("#question").focus(); return; }
+  return busy($("#ask-btn"), async () => {
+    try {
+      const a = await api("POST", "/ask", { question: q });
+      $("#answer").innerHTML = a.grounded
+        ? `<div class="answer">${esc(a.answer).replace(/\n/g, "<br>")}</div>
+           <h3>Based on these reports</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>`
+        : `<div class="answer none">🤷 ${esc(a.answer)}<div class="muted small">Nothing in the saved reports answers this, so the agent won't guess.</div></div>`;
+    } catch (err) { toast(err.message, true); }
+  });
+});
+$$("[data-question]").forEach((b) => b.addEventListener("click", () => {
+  $("#question").value = b.dataset.question;
+  $("#ask-form").requestSubmit();
+}));
+
+// ---------- start ----------
+$("#retry").addEventListener("click", () => { loadHandover(); api("GET", "/locations").then((l) => (locations = l)).catch(() => {}); });
+api("GET", "/locations").then((l) => (locations = l)).catch(() => {});
+loadHandover();
