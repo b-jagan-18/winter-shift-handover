@@ -134,3 +134,13 @@ def test_bedrock_success_path_returns_model_json():
 
     out = BedrockLLM(model_id="x", client=Good()).extract_report("Mess ramp icy, sanded at 7:00")
     assert out["action_taken"] == "Sanded" and "fallback" not in out
+
+
+def test_bedrock_client_fails_fast_inside_api_limit(monkeypatch):
+    """A hung model must fall back to rules well before API Gateway's 30 s limit."""
+    from wsh.llm import BedrockLLM
+
+    monkeypatch.setenv("BEDROCK_REGION", "ap-south-1")
+    cfg = BedrockLLM().client.meta.config
+    assert cfg.read_timeout + cfg.connect_timeout <= 15
+    assert cfg.retries["total_max_attempts"] == 1  # no hidden retries

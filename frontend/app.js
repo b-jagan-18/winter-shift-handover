@@ -37,22 +37,36 @@ let draft = null;
 let issueFilter = "";
 
 // ---------- network ----------
+const TIMEOUT_MS = 25000;
+class ApiError extends Error {
+  constructor(message, { status = 0, unsure = false } = {}) { super(message); this.status = status; this.unsure = unsure; }
+}
 async function api(method, path, body) {
   let res;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     res = await fetch(API + path, {
-      method, headers: { "content-type": "application/json" },
+      method, headers: { "content-type": "application/json" }, signal: ctrl.signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch {
+  } catch (err) {
+    // unsure: the server may have done the work even though we never heard back
+    if (err.name === "AbortError") throw new ApiError("The server is taking too long. Try again.", { unsure: true });
     $("#offline").hidden = false;
-    throw new Error("Can't reach the server. Check your connection and try again.");
-  }
+    throw new ApiError("Can't reach the server. Check your connection and try again.", { unsure: true });
+  } finally { clearTimeout(timer); }
   $("#offline").hidden = true;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ? capitalise(data.error) + "." : `Something went wrong (${res.status}). Try again.`);
-  return data;
+  if (res.ok) return data;
+  const s = res.status;
+  if (s === 429) throw new ApiError("Too many requests right now. Wait a few seconds and try again.", { status: s });
+  if (s === 503 || s === 504) throw new ApiError("The server took too long to answer. Try again.", { status: s, unsure: true });
+  if (s >= 500) throw new ApiError("The server hit a problem. Try again in a moment.", { status: s, unsure: true });
+  throw new ApiError(data.error ? capitalise(data.error) + "." : `Something went wrong (${s}). Try again.`, { status: s });
 }
+window.addEventListener("offline", () => { $("#offline").hidden = false; });
+window.addEventListener("online", () => { $("#offline").hidden = true; loadHandover(); });
 const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 let toastTimer;
@@ -122,8 +136,11 @@ async function loadHandover() {
     setOpenCount(h.unresolved.length);
   } catch (err) {
     if (seq !== handoverSeq) return;
-    if (!out.dataset.loaded) out.innerHTML = `<div class="empty">Couldn't load the handover. ${esc(err.message)}</div>`;
-    toast(err.message, true);
+    if (!out.dataset.loaded) {
+      out.innerHTML = `<div class="empty">Couldn't load the handover. ${esc(err.message)}
+        <div><button type="button" class="ghost" data-reload="handover">Try again</button></div></div>`;
+    }
+    toast(out.dataset.loaded ? `${err.message} Showing the last handover you loaded.` : err.message, true);
   }
 }
 
@@ -173,8 +190,10 @@ function askStatus(title, to) {
 }
 
 document.addEventListener("click", async (e) => {
+  const reload = e.target.closest("[data-reload]");
+  if (reload) return reload.dataset.reload === "issues" ? loadIssues() : loadHandover();
   const open = e.target.closest("[data-open]");
-  if (open) return showIssue(open.dataset.open);
+  if (open) { open.dataset.busy = "Loading…"; return busy(open, () => showIssue(open.dataset.open)); }
   const st = e.target.closest("[data-status]");
   if (!st) return;
   const note = await askStatus(st.dataset.title, st.dataset.to);
@@ -184,7 +203,9 @@ document.addEventListener("click", async (e) => {
       await api("POST", `/issues/${encodeURIComponent(st.dataset.status)}/status`,
         { status: st.dataset.to, note, author: author(), request_id: uuid() });
       toast(st.dataset.to === "resolved" ? "Marked resolved" : st.dataset.to === "open" ? "Reopened" : "Saved: keep watching");
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      toast(err.unsure ? `${err.message} Check the issue before changing it again.` : err.message, true);
+    }
   });
   loadHandover();
   if ($("#issues").classList.contains("active")) loadIssues();
@@ -196,7 +217,7 @@ async function showIssue(id) {
     const i = d.issue;
     $("#issue-detail").innerHTML = `<h2 id="issue-title">${CATEGORY_ICON[i.category] || ""} ${esc(i.title)} ${badge(i.status)}</h2>
       <p class="muted">${esc(i.location_name)} · ${esc(CATEGORIES[i.category] || i.category)} · reported ${i.report_count}×</p>
-      <ol class="timeline">${d.timeline.map(updateLine).join("")}</ol>`;
+      <ol class="timeline">${d.timeline.map(updateLine).join("") || "<li class='muted'>No updates yet.</li>"}</ol>`;
     $("#issue-dialog").showModal();
   } catch (err) { toast(err.message, true); }
 }
@@ -204,9 +225,10 @@ async function showIssue(id) {
 // ---------- issues ----------
 async function loadIssues() {
   const list = $("#issue-list");
-  if (!list.innerHTML) list.innerHTML = `<div class="skeleton"></div>`;
+  if (!list.dataset.loaded) list.innerHTML = `<div class="skeleton"></div>`;
   try {
     const all = await api("GET", "/issues");
+    list.dataset.loaded = "1";
     setOpenCount(all.filter((i) => i.status !== "resolved").length);
     const shown = issueFilter ? all.filter((i) => i.status === issueFilter) : all;
     list.innerHTML = shown.map((i) => `<article class="card cat-${esc(i.category)}">
@@ -215,7 +237,9 @@ async function loadIssues() {
         ${badge(i.status)}</div>
       ${statusButtons(i)}</article>`).join("") || `<div class="empty">No ${issueFilter ? esc(STATUS_LABEL[issueFilter].toLowerCase()) + " " : ""}issues.</div>`;
   } catch (err) {
-    list.innerHTML = `<div class="empty">Couldn't load issues. ${esc(err.message)}</div>`;
+    if (list.dataset.loaded) toast(`${err.message} Showing the last list you loaded.`, true);
+    else list.innerHTML = `<div class="empty">Couldn't load issues. ${esc(err.message)}
+      <div><button type="button" class="ghost" data-reload="issues">Try again</button></div></div>`;
   }
 }
 $$(".seg button").forEach((b) => b.addEventListener("click", () => {
@@ -326,7 +350,9 @@ $("#review").addEventListener("submit", (e) => {
         : `Saved to "${saved.issue.title}"`);
       $("#review").hidden = true; $("#report-text").value = ""; draft = null;
       loadHandover();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      toast(err.unsure ? `${err.message} Your report is still here: tap Save again. It won't be saved twice.` : err.message, true);
+    }
   });
 });
 
@@ -382,7 +408,9 @@ $("#ask-form").addEventListener("submit", (e) => {
         ? `<div class="answer">${esc(a.answer).replace(/\n/g, "<br>")}</div>
            <h3>Based on these reports</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>`
         : `<div class="answer none">🤷 ${esc(a.answer)}<div class="muted small">Nothing in the saved reports answers this, so the agent won't guess.</div></div>`;
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      $("#answer").innerHTML = `<div class="answer none">⚠️ Couldn't get an answer. ${esc(err.message)}</div>`;
+    }
   });
 });
 $$("[data-question]").forEach((b) => b.addEventListener("click", () => {

@@ -144,7 +144,11 @@ class AgentCoreMemory:
         import boto3
 
         self.memory_id = memory_id
-        self.client = client or boto3.client("bedrock-agentcore", region_name=region or os.environ.get("AWS_REGION"))
+        from botocore.config import Config
+
+        cfg = Config(connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 2, "mode": "standard"})
+        self.client = client or boto3.client(
+            "bedrock-agentcore", region_name=region or os.environ.get("AWS_REGION"), config=cfg)
         self._cache: tuple[float, list[dict]] | None = None
 
     def learn(self, phrase: str, location_id: str, author: str) -> None:

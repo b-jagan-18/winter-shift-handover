@@ -243,7 +243,12 @@ class BedrockLLM:
         self.model_id = model_id or os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
         self.cooldown_s = cooldown_s
         self._down_until = 0.0  # after a failure, skip Bedrock briefly so requests stay fast
-        self.client = client or boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION"))
+        from botocore.config import Config
+
+        # Short timeouts and one attempt: a slow model must fall back to rules well inside
+        # the API's 30 s limit instead of timing the whole request out.
+        cfg = Config(connect_timeout=3, read_timeout=12, retries={"total_max_attempts": 1, "mode": "standard"})
+        self.client = client or boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION"), config=cfg)
         self.fallback = RuleBasedLLM()
 
     def _call(self, system: str, user: str) -> dict:
