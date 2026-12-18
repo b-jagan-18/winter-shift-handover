@@ -10,14 +10,21 @@ $secure = Read-Host "Paste your API key (it stays hidden), then press Enter" -As
 $key = [System.Net.NetworkCredential]::new("", $secure).Password.Trim()
 if ($key.Length -lt 20) { Write-Host "That doesn't look like an API key. Nothing was saved." -ForegroundColor Red; exit 1 }
 
-# Check the key works before saving it (lists the models it can use).
-try {
-    $models = Invoke-RestMethod -Uri "https://generativelanguage.googleapis.com/v1beta/openai/models" -Headers @{ Authorization = "Bearer $key" }
-    $flash = $models.data.id | Where-Object { $_ -match "flash" -and $_ -notmatch "image|tts|audio|live|embedding" }
-    Write-Host "Key works. Flash models available: $(($flash | Select-Object -First 6) -join ', ')" -ForegroundColor Green
-} catch {
-    Write-Host "Google rejected this key: $($_.Exception.Message). Nothing was saved." -ForegroundColor Red; exit 1
+# Check the key really works with the models the app uses (wsh/llm.py DEFAULT_BACKUP_MODELS) before saving.
+# Google's model list also shows models that new keys can't call, so this sends a tiny real request instead.
+$ok = $null
+foreach ($model in @("gemini-3.5-flash-lite", "gemini-3-flash-preview")) {
+    try {
+        $body = @{ model = $model; max_tokens = 5; messages = @(@{ role = "user"; content = "Say OK" }) } | ConvertTo-Json -Depth 4
+        Invoke-RestMethod -Method Post -Uri "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" `
+            -Headers @{ Authorization = "Bearer $key" } -ContentType "application/json" -Body $body -TimeoutSec 30 | Out-Null
+        $ok = $model; break
+    } catch {
+        Write-Host "  $model didn't answer: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
 }
+if (-not $ok) { Write-Host "This key couldn't use the app's Gemini models. Nothing was saved." -ForegroundColor Red; exit 1 }
+Write-Host "Key works with $ok." -ForegroundColor Green
 
 aws ssm put-parameter --region $Region --name $Name --type SecureString --value $key --overwrite --output text | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host "Saving to AWS failed (are you signed in? run: aws login)" -ForegroundColor Red; exit 1 }
