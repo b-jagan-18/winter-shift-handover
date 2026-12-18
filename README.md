@@ -87,7 +87,7 @@ Separately, the 15-case agent eval runs from `backend/src` with `python ../eval/
 - Web app: `.\scripts\deploy_frontend.ps1` (Amplify).
 - Reset the demo data: `.\scripts\reset_demo.ps1`.
 
-Details are in [docs/PLAN.md](docs/PLAN.md).
+Details are in [docs/PLAN.md](docs/PLAN.md). For a plain-words tour of every file, see [docs/GUIDE.md](docs/GUIDE.md).
 
 ## AI tools used
 
