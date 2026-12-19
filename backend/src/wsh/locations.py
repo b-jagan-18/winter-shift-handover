@@ -24,19 +24,38 @@ class Location:
 class Resolution:
     status: str  # matched | ambiguous | unknown
     candidates: list[dict]  # [{location_id, name, score, matched}]
+    # One clearly best fuzzy candidate: preselected in the form, but the worker still confirms it.
+    suggested_id: str | None = None
 
     @property
     def location_id(self) -> str | None:
         return self.candidates[0]["location_id"] if self.status == "matched" else None
 
     def to_dict(self) -> dict:
-        return {"status": self.status, "candidates": self.candidates, "location_id": self.location_id}
+        return {"status": self.status, "candidates": self.candidates, "location_id": self.location_id,
+                "suggested_location_id": self.suggested_id}
 
 
 def normalize(text: str) -> str:
     text = text.lower()
     text = re.sub(r"[^a-z0-9 ]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+_WORD_MAP = {"northern": "north", "southern": "south", "eastern": "east", "western": "west"}
+_FILLER = {"the", "a", "an", "of", "near", "by", "at", "in", "on", "to", "for"}
+
+
+def _stem(word: str) -> str:
+    word = _WORD_MAP.get(word, word)
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]  # "areas" -> "area", "geysers" -> "geyser", "doors" -> "door"
+    return word
+
+
+def canon(text: str) -> str:
+    """normalize() plus plurals and compass words, so "the Northern entrances" ~ "north entrance"."""
+    return " ".join(_stem(w) for w in normalize(text).split())
 
 
 class LocationDirectory:
@@ -52,12 +71,13 @@ class LocationDirectory:
         return loc.name if loc else location_id
 
     def resolve(self, text: str, fuzzy_cutoff: float = 0.8) -> Resolution:
-        norm = f" {normalize(text)} "
+        norm = f" {canon(text)} "
+        words = norm.split()
         exact: dict[str, dict] = {}
         for loc in self.locations:
             for phrase in [loc.name, *loc.aliases]:
-                p = normalize(phrase)
-                if p and f" {p} " in norm:
+                p = canon(phrase)
+                if p and (f" {p} " in norm or self._words_close(p, words)):
                     best = exact.get(loc.location_id)
                     if not best or len(p) > len(best["matched"]):
                         exact[loc.location_id] = {
@@ -83,11 +103,10 @@ class LocationDirectory:
             return Resolution("ambiguous", sorted(items, key=lambda c: c["name"]))
 
         # Fuzzy: compare every word window of the text with each alias.
-        words = normalize(text).split()
         scored: dict[str, dict] = {}
         for loc in self.locations:
             for phrase in [loc.name, *loc.aliases]:
-                p = normalize(phrase)
+                p = canon(phrase)
                 n = len(p.split())
                 for i in range(max(1, len(words) - n + 1)):
                     window = " ".join(words[i:i + n])
@@ -102,6 +121,24 @@ class LocationDirectory:
                                 "matched": window,
                             }
         if scored:
-            # Fuzzy is never trusted on its own: always ask the worker.
-            return Resolution("ambiguous", sorted(scored.values(), key=lambda c: -c["score"]))
+            # Fuzzy is never trusted on its own: always ask the worker. One clearly best
+            # candidate is preselected as a suggestion.
+            ranked = sorted(scored.values(), key=lambda c: -c["score"])
+            top = ranked[0]
+            clear = top["score"] >= 0.88 and (len(ranked) == 1 or top["score"] - ranked[1]["score"] >= 0.1)
+            return Resolution("ambiguous", ranked, top["location_id"] if clear else None)
         return Resolution("unknown", [])
+
+    @staticmethod
+    def _words_close(phrase: str, words: list[str]) -> bool:
+        """All the place's key words (2+) appear close together, in any order:
+        "geysers near hostel b" ~ "hostel b geysers"."""
+        need = [w for w in phrase.split() if w not in _FILLER]
+        if len(need) < 2:
+            return False
+        span = len(need) + 3
+        for i in range(len(words)):
+            window = words[i:i + span]
+            if need[0] in window and all(w in window for w in need):
+                return True
+        return False

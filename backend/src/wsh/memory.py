@@ -34,6 +34,15 @@ CACHE_SECONDS = 5  # short, so a demo reset is reflected within seconds
 NOT_A_PLACE = re.compile(
     r"\b(ic[ey]|frost\w*|slipp\w*|fog\w*|wet|dark|cold|frozen|burst|salted|sanded|leak\w*|broken|"
     r"again|still|now|today|tonight|morning|evening|shift|am|pm|baje)\b|\d", re.I)
+# A nickname must name a place: it needs one of these words ("back gate by the mess", not "several boxes").
+PLACE_WORD = re.compile(
+    r"\b(gate|entrance|door|ramp|path|pathway|walkway|road|lane|steps?|stairs?|staircase|corridor|block|hall|"
+    r"room|bay|area|dock|yard|lot|parking|ground|lawn|garden|canteen|cafeteria|mess|hostel|library|lab|building|"
+    r"wing|tank|roof|terrace|porch|lobby|toilet|washroom|bathroom|kitchen|store|gym|office|quarters|tower|bridge|"
+    r"slope|corner|junction|circle|square|court|field|shed|basement|floor|wall|side|back|front|workshop|garage|"
+    r"warehouse|depot|plant|station|cent(?:er|re)|house|dorm|dormitory|laundry|pantry|cellar|shelter|stop|pavilion|"
+    r"auditorium|stadium|pool|clinic|dispensary|department|annexe?|quad|courtyard|bench|pole|pump|boiler)s?\b", re.I)
+VAGUE = re.compile(r"^(?:there|here|it|this|that|somewhere|everywhere|outside|inside|area|place|side)$", re.I)
 PLACE_AFTER = re.compile(
     r"\b(?:near|by|at|behind|outside|beside|next to|in front of|opposite|on)\s+(?:the\s+)?"
     r"([a-z][a-z ]{2,40}?)(?=\s*[,.;!?]|\s+(?:is|are|was|were|has|have|and|but|we|i|it|got|looks?|pe|par)\b|$)", re.I)
@@ -48,7 +57,8 @@ def extract_place_phrase(text: str) -> str:
     for pattern in (PLACE_SUBJECT, PLACE_AFTER):
         for m in pattern.finditer(first):
             phrase = re.sub(r"^(?:the|a|an)\s+", "", normalize(m.group(1)))
-            if 3 <= len(phrase) <= 40 and not NOT_A_PLACE.search(phrase):
+            if 3 <= len(phrase) <= 40 and not NOT_A_PLACE.search(phrase) and PLACE_WORD.search(phrase) \
+                    and not VAGUE.match(phrase):
                 found.append(phrase)
     return max(found, key=len) if found else ""  # "back gate by the mess" beats "mess"
 

@@ -19,10 +19,11 @@ log = logging.getLogger(__name__)
 
 # English plus the Hindi words crews commonly mix in (fisalan = slippery, kohra = fog, namak = salt, ...).
 CATEGORY_WORDS = [
-    ("slippery_surface", r"\b(ic[ey]|iced|frost\w*|slipp\w*|slick|black ice|skid\w*|wet|fisal\w*|barf|geela)\b"),
+    ("slippery_surface", r"\b(ic[ey]|iced|frost\w*|slipp\w*|slick|black ice|skid\w*|wet|fisal\w*|barf|geela|jam gaya)\b"
+                         r"|(?<!pipe )(?<!pipes )(?<!tap )(?<!tank )\bfrozen\b(?! (?:pipe|tap|tank)s?\b)"),
     ("low_visibility", r"\b(fog\w*|visibility|mist\w*|can'?t see|kohra|dhund\w*)\b"),
     ("heating", r"\b(heat\w*|geysers?|hot water|radiators?|boilers?)\b"),
-    ("plumbing", r"\b(pipes?|frozen|burst|leak\w*|taps?)\b"),
+    ("plumbing", r"\b(pipes?|burst|taps?|drains?|water (?:tank|supply|line)|no water)\b|\bfrozen (?:pipe|tap|tank)s?\b"),
     ("lighting", r"\b((?:flood|street|lamp|tube|path)?lights?|dark|bulbs?|lamps?|andhera)\b"),
     ("supplies", r"\b(salt|sand|grit|blankets?|fuel|stock|supplies|supply|namak)\b"),
 ]
@@ -202,7 +203,14 @@ Reports may be messy, unpunctuated, or mix Hindi and English (fisalan = slippery
 namak = salt, ret = sand, baje = o'clock, abhi bhi = still). Write every field in plain English.
 
 Return ONLY a JSON object with these keys:
-- category: the main problem, one of {cats}
+- category: the main problem, exactly one of {cats}:
+  slippery_surface = ice, frost, snow, or water or a wet floor that makes walking slippery;
+  low_visibility = fog, mist, smog; heating = geysers, heaters, hot water, radiators, boilers;
+  plumbing = a named pipe, tap, drain, tank or water supply that is frozen, burst, leaking or blocked
+  (water on the ground or dripping from a ceiling is NOT plumbing unless a pipe, tap or tank is named);
+  lighting = lights, lamps, darkness; supplies = salt, sand, grit, fuel or other stock running low;
+  other = anything that fits none of these (a jammed door, a broken lock, boxes blocking a path).
+  Pick by the danger to people first: a wet, slippery floor is slippery_surface even if a leak caused it
 - also_mentions: list of other categories from that list mentioned in the report (may be empty)
 - observation: what the worker saw, one short sentence, without the action
 - action_taken: what the crew did, short, without the time (e.g. "Salted the steps, put up a sign"). Checking, inspecting,

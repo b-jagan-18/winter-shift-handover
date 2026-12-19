@@ -61,8 +61,9 @@ class HandoverService:
         location = resolution.to_dict()
         place_phrase, remembered = "", []
         if resolution.status != "matched":
-            # Unknown or unsure place: offer what the agent remembers, and the words to remember.
-            place_phrase = extract_place_phrase(text)
+            # Unknown or unsure place: offer what the agent remembers. Only a truly unknown place
+            # gets a phrase to learn, so a variant of a known name never becomes a nickname.
+            place_phrase = extract_place_phrase(text) if resolution.status == "unknown" else ""
             remembered = [
                 {**r, "name": self.locations.name_of(r["location_id"])}
                 for r in self.memory.recall(text) if self.locations.get(r["location_id"])
@@ -100,7 +101,8 @@ class HandoverService:
             "extraction": extraction,
             "location": location,
             "remembered_places": remembered,
-            "suggested_location_id": remembered[0]["location_id"] if len({r["location_id"] for r in remembered}) == 1 else None,
+            "suggested_location_id": (remembered[0]["location_id"] if len({r["location_id"] for r in remembered}) == 1
+                                      else resolution.suggested_id),
             "place_phrase": place_phrase,
             "link_candidates": links,
             "missing_fields": missing,

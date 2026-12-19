@@ -1,8 +1,8 @@
 "use strict";
 const API = window.WSH_API || "/api";
 const CATEGORIES = {
-  slippery_surface: "Slippery surface (ice, frost)", low_visibility: "Low visibility (fog)",
-  heating: "Heating / hot water", plumbing: "Frozen or burst pipes", supplies: "Supplies running low",
+  slippery_surface: "Slippery surface (ice, frost, wet floor)", low_visibility: "Low visibility (fog)",
+  heating: "Heating / hot water", plumbing: "Pipes and taps (frozen, burst, leaking)", supplies: "Supplies running low",
   lighting: "Lighting", other: "Other",
 };
 const CATEGORY_ICON = {
@@ -336,7 +336,12 @@ function renderDraft() {
     notes.push(`🧠 Remembered: crews called <b>"${esc(r.phrase)}"</b> the <b>${esc(r.name)}</b> before` +
       `${r.last_by ? ` (confirmed by ${esc(r.last_by)}${r.times > 1 ? `, ${r.times} times` : ""})` : ""}. Check the location below.`);
   } else if (loc.status === "unknown") notes.push("No known place found in your report. Choose the location.");
-  if (loc.status === "ambiguous" && !remembered.length) notes.push(`This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
+  if (loc.status === "ambiguous" && !remembered.length) {
+    const sugg = loc.candidates.find((c) => c.location_id === draft.suggested_location_id);
+    notes.push(sugg
+      ? `Looks like <b>${esc(sugg.name)}</b> (you wrote "${esc(sugg.matched)}"). It's selected below: check it.`
+      : `This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
+  }
   const same = draft.link_candidates.filter((l) => l.same_category && !l.would_reopen);
   const reopen = draft.link_candidates.find((l) => l.same_category && l.would_reopen);
   const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);

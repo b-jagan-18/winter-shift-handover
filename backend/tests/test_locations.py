@@ -1,3 +1,5 @@
+import pytest
+
 from wsh.api import load_locations
 
 dirs = load_locations()
@@ -33,3 +35,22 @@ def test_unknown_place():
 def test_longer_alias_beats_contained_shorter_one():
     # "north door" is inside "north doors"; must still be one place
     assert dirs.resolve("north doors frozen").location_id == "north-entrance"
+
+
+@pytest.mark.parametrize("text, want", [
+    ("The geysers near Hostel B are not working.", "hostel-b-geysers"),
+    ("geysers in hostel b are cold", "hostel-b-geysers"),
+    ("Several boxes are blocking the loading areas.", "loading-area"),
+    ("The pathway near the Northern entrance is covered with ice.", "north-entrance"),
+    ("Southern entrance doors are icy", "south-entrance"),
+])
+def test_variants_of_known_places_match(text, want):
+    """Tester bug #1: plurals, 'Northern', and any word order still find the place."""
+    r = dirs.resolve(text)
+    assert r.status == "matched" and r.location_id == want
+
+
+def test_one_clear_typo_match_is_suggested_but_not_trusted():
+    r = dirs.resolve("Loding area is foggy")
+    assert r.status == "ambiguous" and r.suggested_id == "loading-area"
+    assert dirs.resolve("The entrance is icy").suggested_id is None  # north or south: the worker chooses

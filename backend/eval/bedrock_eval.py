@@ -50,6 +50,10 @@ CASES = [
     ("Dense fog on the main walkway this morning, a student slipped near the canteen. Put up a warning sign.",
      {"category": "slippery_surface|low_visibility", "action~": "sign"}),
     ("Everything quiet tonight, nothing to report.", {"action": "", "suggested_status": "resolved|open"}),
+    # From the tester's bug report (#2): water or a jammed door is not a pipe problem.
+    ("Maintenance Store Room door is stuck and staff cannot access equipment.", {"category": "other"}),
+    ("Water collecting near South Entrance and making the ground slippery.", {"category": "slippery_surface"}),
+    ("Water dripping from the ceiling near Main Walkway, making the floor wet.", {"category": "slippery_surface"}),
 ]
 
 

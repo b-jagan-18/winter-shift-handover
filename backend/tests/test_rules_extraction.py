@@ -66,3 +66,18 @@ def test_hinglish_clock_time_is_split_from_the_action_and_low_salt_is_a_concern(
     assert ex["action_time"] == "7:00"
     assert "khatam" in ex["remaining_concern"].lower()
     assert ex["suggested_status"] == "open"
+
+
+@pytest.mark.parametrize("text, want", [
+    ("Maintenance Store Room door is stuck and staff cannot access equipment.", "other"),
+    ("Water collecting near South Entrance and making the ground slippery.", "slippery_surface"),
+    ("Water dripping from the ceiling near Main Walkway, making the floor wet.", "slippery_surface"),
+    ("Pipe frozen in hostel C washroom, no water", "plumbing"),
+    ("The tap in the hostel b washroom is leaking", "plumbing"),
+    ("Mess ramp is frozen again", "slippery_surface"),
+])
+def test_water_is_not_automatically_a_pipe_problem(text, want):
+    """Tester bug #2: water or a jammed door must not be filed as a pipe problem."""
+    from wsh.llm import RuleBasedLLM
+
+    assert RuleBasedLLM().extract_report(text)["category"] == want

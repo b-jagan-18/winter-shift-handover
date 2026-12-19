@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `106 passed`.
+Expected result: `118 passed`.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 
