@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,12 +18,14 @@ sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 from wsh.api import handler, load_locations  # noqa: E402
 from wsh.llm import make_llm  # noqa: E402
+from wsh.metrics import TimedStore  # noqa: E402
 from wsh.seed import seed  # noqa: E402
 from wsh.service import HandoverService  # noqa: E402
 from wsh.store import InMemoryStore  # noqa: E402
 
 FRONTEND = ROOT / "frontend"
-SERVICE = HandoverService(InMemoryStore(), load_locations(), make_llm())
+logging.basicConfig(level=logging.WARNING, format="%(message)s")  # shows the per-request timing lines
+SERVICE = HandoverService(TimedStore(InMemoryStore()), load_locations(), make_llm())
 seed(SERVICE.store)
 
 

@@ -15,7 +15,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
+
+from . import metrics
 
 from .llm import make_llm
 from .locations import Location, LocationDirectory
@@ -51,7 +54,7 @@ def get_service() -> HandoverService:
 
         store = DynamoStore() if os.environ.get("TABLE_NAME") else InMemoryStore()
         memory = make_memory(store.table if isinstance(store, DynamoStore) else None)
-        _service = HandoverService(store, load_locations(), make_llm(), memory)
+        _service = HandoverService(metrics.TimedStore(store), load_locations(), make_llm(), memory)
     return _service
 
 
@@ -74,7 +77,30 @@ def _body(event: dict) -> dict:
     return data
 
 
+_ROUTES = [  # (method, path pattern) -> name used in the timing log; ids are never logged
+    ("GET", re.compile(r"^/locations$"), "GET /locations"), ("POST", re.compile(r"^/reports/draft$"), "POST /reports/draft"),
+    ("POST", re.compile(r"^/updates$"), "POST /updates"), ("GET", re.compile(r"^/issues$"), "GET /issues"),
+    ("GET", re.compile(r"^/issues/[^/]+$"), "GET /issues/{id}"), ("POST", re.compile(r"^/issues/[^/]+/status$"), "POST /issues/{id}/status"),
+    ("POST", re.compile(r"^/handover$"), "POST /handover"), ("POST", re.compile(r"^/ask$"), "POST /ask"),
+]
+
+
 def handler(event: dict, context=None, service: HandoverService | None = None) -> dict:
+    """Route the request, and log how long it spent in the database and the AI (see metrics.py)."""
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    path = event.get("rawPath", "/").rstrip("/") or "/"
+    route = next((name for m, pat, name in _ROUTES if m == method and pat.match(path)), f"{method} other")
+    timed = not event.get("warmup") and method != "OPTIONS"
+    if timed:
+        metrics.start(route)
+    resp = _route(event, service)
+    if timed:
+        t = metrics.finish(resp["statusCode"])
+        resp["headers"] = {**resp["headers"], "Server-Timing": metrics.server_timing(t)}
+    return resp
+
+
+def _route(event: dict, service: HandoverService | None) -> dict:
     svc = service or get_service()
     if event.get("warmup"):
         # Scheduled ping: keep a container ready with its clients and DynamoDB connection open,
@@ -105,6 +131,8 @@ def handler(event: dict, context=None, service: HandoverService | None = None) -
             hours = b.get("hours", 12)
             if not isinstance(hours, (int, float)) or not 0 < hours <= 168:
                 raise ValidationError("hours must be between 0 and 168")
+            if b.get("summary") is False:  # cards first: the page asks for the AI summary separately
+                return _resp(200, svc.handover(since=b.get("since"), hours=hours, with_summary=False))
             return _resp(200, svc.handover(since=b.get("since"), hours=hours))
         if method == "POST" and parts == ["ask"]:
             return _resp(200, svc.ask(_body(event).get("question")))

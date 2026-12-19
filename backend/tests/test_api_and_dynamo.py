@@ -297,3 +297,80 @@ def test_just_treated_ice_is_kept_under_watch():
                             "action_time": "", "remaining_concern": "", "suggested_status": "resolved"}, [])
     llm2 = BedrockLLM(model_id="x", client=_Refused(), backup=backup2)
     assert llm2.extract_report("Main walkway sanded earlier, dry now, all clear")["suggested_status"] == "resolved"
+
+
+# ---------- performance: cards first, fewer reads, timing logs ----------
+def test_handover_cards_first_skips_the_ai(seeded, svc):
+    class CountingLLM(RuleBasedLLM):
+        calls = 0
+
+        def write_handover(self, sections):
+            CountingLLM.calls += 1
+            return super().write_handover(sections)
+
+    svc.llm = CountingLLM()
+    cards = svc.handover(hours=12, with_summary=False)
+    assert CountingLLM.calls == 0 and cards["summary"] is None and cards["summary_pending"] is True
+    full = svc.handover(hours=12)
+    assert CountingLLM.calls == 1 and full["summary"]
+    for key in ("unresolved", "recent_changes", "relevant_history", "suggested_checks"):
+        assert cards[key] == full[key]  # same cards, same order
+
+
+def test_handover_reads_each_thing_once(seeded, svc):
+    calls = {"list_issues": 0, "list_updates": []}
+    real_issues, real_updates = svc.store.list_issues, svc.store.list_updates
+
+    def list_issues(*a, **k):
+        calls["list_issues"] += 1
+        return real_issues(*a, **k)
+
+    def list_updates(issue_id, since=None):
+        calls["list_updates"].append((issue_id, since))
+        return real_updates(issue_id, since)
+
+    svc.store.list_issues, svc.store.list_updates = list_issues, list_updates
+    out = svc.handover(hours=12)
+    ids = [c[0] for c in calls["list_updates"]]
+    assert calls["list_issues"] == 1 and len(ids) == len(set(ids))  # no timeline read twice
+    resolved = {i.issue_id for i in real_issues() if i.status == "resolved"}
+    assert not resolved & set(ids)  # the resolved walkway hasn't changed in 12 h: nothing read
+    assert out["unresolved"]
+
+
+def test_recent_only_timeline_read(seeded, svc):
+    issue_id = next(i.issue_id for i in svc.store.list_issues() if i.title == "Ice on North Entrance steps")
+    everything = svc.store.list_updates(issue_id)
+    later = svc.store.list_updates(issue_id, since=everything[-1].created_at)
+    assert [u.update_id for u in later] == [everything[-1].update_id]
+
+
+def test_dynamo_recent_only_timeline_read(dynamo_store):
+    from wsh.models import Issue, Update
+
+    issue = Issue(location_id="mess-ramp", category="slippery_surface", title="t")
+    dynamo_store.put_issue(issue)
+    for t in ("2026-12-18T01:00:00+00:00", "2026-12-19T01:00:00+00:00"):
+        dynamo_store.add_update(Update(issue_id=issue.issue_id, kind="report", observation=t, author="a",
+                                       created_at=t, status_after="open"))
+    assert [u.observation for u in dynamo_store.list_updates(issue.issue_id, since="2026-12-18T12:00:00+00:00")] == \
+        ["2026-12-19T01:00:00+00:00"]
+
+
+def test_every_request_is_timed_without_logging_reports(seeded, svc, caplog):
+    import logging
+
+    from wsh.api import handler
+    from wsh.metrics import TimedStore
+
+    svc.store = TimedStore(svc.store)
+    caplog.set_level(logging.INFO, logger="wsh.timing")
+    event = {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/reports/draft",
+             "body": json.dumps({"text": "SECRET-REPORT-TEXT mess ramp icy"})}
+    resp = handler(event, service=svc)
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["timing"] == "POST /reports/draft" and line["status"] == 200
+    assert line["db_calls"] >= 1 and line["total_ms"] >= line["db_ms"] >= 0
+    assert "SECRET" not in caplog.text and "db;dur=" in resp["headers"]["Server-Timing"]
+    handler({"requestContext": {"http": {"method": "GET"}}, "rawPath": "/issues/iss_123"}, service=svc)
+    assert json.loads(caplog.records[-1].getMessage())["timing"] == "GET /issues/{id}"  # ids aren't logged

@@ -22,6 +22,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from . import metrics
 from .locations import normalize
 
 log = logging.getLogger(__name__)
@@ -117,6 +118,10 @@ class DynamoMemory:
         self._cache: tuple[float, list[dict]] | None = None
 
     def learn(self, phrase: str, location_id: str, author: str) -> None:
+        with metrics.timed("db"):
+            self._learn(phrase, location_id, author)
+
+    def _learn(self, phrase: str, location_id: str, author: str) -> None:
         self.table.update_item(
             Key={"PK": f"ALIAS#{phrase}", "SK": f"LOC#{location_id}"},
             UpdateExpression="ADD #n :one SET #p = :p, #l = :l, #b = :a, #w = :t",
@@ -134,7 +139,8 @@ class DynamoMemory:
         kwargs = {"FilterExpression": Attr("PK").begins_with("ALIAS#")}
         items = []
         while True:
-            page = self.table.scan(**kwargs)
+            with metrics.timed("db"):
+                page = self.table.scan(**kwargs)
             items.extend(page.get("Items", []))
             if "LastEvaluatedKey" not in page:
                 break

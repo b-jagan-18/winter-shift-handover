@@ -24,7 +24,7 @@ class Store(Protocol):
     def get_issue(self, issue_id: str) -> Issue | None: ...
     def list_issues(self, status: str | None = None) -> list[Issue]: ...
     def add_update(self, update: Update) -> None: ...
-    def list_updates(self, issue_id: str) -> list[Update]: ...
+    def list_updates(self, issue_id: str, since: str | None = None) -> list[Update]: ...
     def remember_request(self, request_id: str, result: dict) -> bool: ...
     def recall_request(self, request_id: str) -> dict | None: ...
     def clear(self) -> int: ...
@@ -59,8 +59,9 @@ class InMemoryStore:
     def add_update(self, update: Update) -> None:
         self.updates.setdefault(update.issue_id, []).append(Update.from_dict(update.to_dict()))
 
-    def list_updates(self, issue_id: str) -> list[Update]:
-        return sorted(self.updates.get(issue_id, []), key=lambda u: (u.created_at, u.update_id))
+    def list_updates(self, issue_id: str, since: str | None = None) -> list[Update]:
+        ups = sorted(self.updates.get(issue_id, []), key=lambda u: (u.created_at, u.update_id))
+        return [u for u in ups if u.created_at >= since] if since else ups
 
     def remember_request(self, request_id: str, result: dict) -> bool:
         if request_id in self.requests:
@@ -133,10 +134,13 @@ class DynamoStore:
         item.update(PK=f"ISSUE#{update.issue_id}", SK=f"UPDATE#{update.created_at}#{update.update_id}")
         self.table.put_item(Item=item)
 
-    def list_updates(self, issue_id: str) -> list[Update]:
+    def list_updates(self, issue_id: str, since: str | None = None) -> list[Update]:
+        """The issue's timeline, oldest first. With since (ISO time), only updates from then on: the sort
+        key starts with the time (UPDATE#<created_at>#<id>), so DynamoDB reads just that part."""
         from boto3.dynamodb.conditions import Key
 
-        kwargs = {"KeyConditionExpression": Key("PK").eq(f"ISSUE#{issue_id}") & Key("SK").begins_with("UPDATE#")}
+        sk = Key("SK").between(f"UPDATE#{since}", "UPDATE#~") if since else Key("SK").begins_with("UPDATE#")
+        kwargs = {"KeyConditionExpression": Key("PK").eq(f"ISSUE#{issue_id}") & sk}
         items: list[dict] = []
         while True:
             page = self.table.query(**kwargs)

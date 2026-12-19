@@ -120,6 +120,11 @@ TOPIC_WORDS = [
 
 _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=timezone.utc)
 
+
+def _utc_iso(t: datetime) -> str:
+    """The same ISO form the store writes ('2026-12-19T14:43:20+00:00'), so time-ordered keys compare right."""
+    return t.astimezone(timezone.utc).isoformat(timespec="seconds")
+
 # "Salt is low", "running out of grit", "namak khatam": a supply word near a running-low word.
 # Plain "low" is not enough ("low visibility" is about fog, not supplies).
 _SUPPLY = r"(?:salt|sand|grit|supplies|supply|stock|fuel|blankets?|namak|ret|cleaner|bags?|chemicals?)"
@@ -423,19 +428,26 @@ class HandoverService:
         ]
 
     # ---------- handover ----------
-    def handover(self, since: str | None = None, hours: float = 12) -> dict:
+    def handover(self, since: str | None = None, hours: float = 12, with_summary: bool = True) -> dict:
+        """The start-of-shift handover. with_summary=False skips the AI summary so the page can show the
+        issue cards at once, then ask again for the summary."""
         now = datetime.now(timezone.utc)
         try:
             start = _parse_time(since) if since else now - timedelta(hours=hours)
         except (TypeError, ValueError) as e:
             raise ValidationError("since must be an ISO date-time") from e
-        open_issues = [i for i in self.store.list_issues() if i.status != "resolved"]
+        # Read each thing once: the issue list once; each open issue's timeline once (it serves the
+        # cards, history, checks and recent changes); for resolved issues only the updates inside the
+        # window, and nothing at all if the issue hasn't changed since the window began.
+        all_issues = self.store.list_issues()
+        open_issues = [i for i in all_issues if i.status != "resolved"]
         open_issues.sort(key=lambda i: i.updated_at, reverse=True)
         open_issues.sort(key=lambda i: -i.priority)  # stable: newest first within a priority
+        timelines: dict[str, list[Update]] = {}
 
         unresolved, recent, history, checks, known_ids = [], [], [], [], set()
         for issue in open_issues:
-            ups = self.store.list_updates(issue.issue_id)
+            ups = timelines[issue.issue_id] = self.store.list_updates(issue.issue_id)
             known_ids.update(u.update_id for u in ups)
             latest = ups[-1] if ups else None
             unresolved.append({
@@ -450,8 +462,14 @@ class HandoverService:
                            for u in earlier[-3:])
             checks.extend(self._suggested_checks(issue, ups))
 
-        for issue in self.store.list_issues():
-            for u in self.store.list_updates(issue.issue_id):
+        for issue in all_issues:
+            if issue.issue_id in timelines:
+                ups = timelines[issue.issue_id]
+            elif _parse_time(issue.updated_at) >= start:
+                ups = self.store.list_updates(issue.issue_id, since=_utc_iso(start))
+            else:
+                continue  # resolved and unchanged since the window began: nothing recent to read
+            for u in ups:
                 if _parse_time(u.created_at) >= start:
                     known_ids.add(u.update_id)
                     recent.append({**u.to_dict(), "location_name": self.locations.name_of(issue.location_id),
@@ -460,6 +478,9 @@ class HandoverService:
 
         sections = {"unresolved": unresolved, "recent_changes": recent,
                     "relevant_history": history, "suggested_checks": checks}
+        if not with_summary:
+            return {**sections, "summary": None, "summary_cites": [], "engine": None, "summary_pending": True,
+                    "window_start": start.isoformat(timespec="seconds"), "generated_at": now_iso()}
         written = self.llm.write_handover(sections)
         cites = [c for c in written.get("cites", []) if c in known_ids]
         summary = written.get("summary", "") if (cites or not unresolved) else ""

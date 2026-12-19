@@ -131,14 +131,16 @@ async function loadHandover() {
   const seq = ++handoverSeq;
   const out = $("#handover-out");
   if (!out.dataset.loaded) out.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+  const hours = Number($("#hours").value);
   try {
-    const h = await api("POST", "/handover", { hours: Number($("#hours").value) });
-    if (seq !== handoverSeq) return;
+    // Cards first: the issue list comes back in a fraction of a second; the AI summary follows.
+    const cards = await api("POST", "/handover", { hours, summary: false });
+    if (seq !== handoverSeq) return; // a newer refresh has started: never show an older answer
     out.dataset.loaded = "1";
-    lastHandover = h;
+    if (!lastHandover) lastHandover = cards;
     $("#share-handover").hidden = false;
-    renderHandover(h);
-    setOpenCount(h.unresolved.length);
+    renderHandover(cards);
+    setOpenCount(cards.unresolved.length);
   } catch (err) {
     if (seq !== handoverSeq) return;
     if (!out.dataset.loaded) {
@@ -146,6 +148,18 @@ async function loadHandover() {
         <div><button type="button" class="ghost" data-reload="handover">Try again</button></div></div>`;
     }
     toast(out.dataset.loaded ? `${err.message} Showing the last handover you loaded.` : err.message, true);
+    return;
+  }
+  try {
+    const h = await api("POST", "/handover", { hours });
+    if (seq !== handoverSeq) return;
+    lastHandover = h;
+    renderHandover(h);
+    setOpenCount(h.unresolved.length);
+  } catch (err) {
+    if (seq !== handoverSeq) return;
+    const box = $("#handover-out .summary");
+    if (box) box.innerHTML = `<div class="label">Summary for the incoming crew</div><span class="muted">The summary isn't available right now. The list below is up to date.</span>`;
   }
 }
 
@@ -153,7 +167,9 @@ function renderHandover(h) {
   const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
   const hours = esc($("#hours").value);
   $("#handover-out").innerHTML = `
-    <div class="summary"><div class="label">Summary for the incoming crew${engineName(h.engine) ? ` · AI: ${esc(engineName(h.engine))}` : ""}</div>${esc(h.summary)}</div>
+    <div class="summary${h.summary_pending ? " pending" : ""}"><div class="label">Summary for the incoming crew${engineName(h.engine) ? ` · AI: ${esc(engineName(h.engine))}` : ""}</div>${h.summary_pending
+      ? `<span class="muted"><span class="spin" aria-hidden="true"></span>Writing the summary… the list below is already up to date.</span>`
+      : esc(h.summary)}</div>
     <h3>Still needs attention <span class="muted">(${h.unresolved.length})</span></h3>
     ${h.unresolved.map((i) => `<article class="card cat-${esc(i.category)}">
       <div class="card-head"><span class="cat" aria-hidden="true">${CATEGORY_ICON[i.category] || "📝"}</span>
@@ -176,7 +192,8 @@ $("#make-handover").addEventListener("click", (e) => busy(e.currentTarget, loadH
 // ---------- share the handover (crews pass it on in their WhatsApp group) ----------
 function handoverText(h) {
   const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
-  const lines = [`❄️ *Shift handover* · Pine Ridge Campus`, `${when(h.generated_at)} · from ${author()}`, "", h.summary, ""];
+  const lines = [`❄️ *Shift handover* · Pine Ridge Campus`, `${when(h.generated_at)} · from ${author()}`, ""];
+  if (h.summary) lines.push(h.summary, ""); // shared before the AI summary arrives: the list alone
   if (h.unresolved.length) {
     lines.push(`*Still needs attention (${h.unresolved.length})*`);
     h.unresolved.forEach((i, n) => {

@@ -13,6 +13,7 @@ import os
 import re
 import time
 
+from . import metrics
 from .models import CATEGORIES
 
 log = logging.getLogger(__name__)
@@ -439,8 +440,12 @@ class BedrockLLM:
         key = hashlib.sha256(f"{system}\n{cache_key if cache_key is not None else user}".encode()).hexdigest()
         hit = self._cache.get(key)
         if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+            metrics.count("ai_cache_hits")
+            metrics.note(engine=hit[2])
             return json.loads(json.dumps(hit[1])), hit[2]
-        out, engine = self._call_models(system, user)
+        with metrics.timed("ai"):
+            out, engine = self._call_models(system, user)
+        metrics.note(engine=engine)
         if len(self._cache) > 300:
             self._cache.clear()
         self._cache[key] = (time.monotonic(), out, engine)
