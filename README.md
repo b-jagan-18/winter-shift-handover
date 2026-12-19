@@ -29,31 +29,30 @@ flowchart LR
     A --> G["API Gateway<br/>HTTP API (throttled)"]
     G --> L["AWS Lambda<br/>Python agent"]
     L --> D[("Amazon DynamoDB<br/>issues, timeline,<br/>learned place names")]
-    L --> B["Amazon Bedrock<br/>Nova Lite (Converse)"]
-    L --> M["Bedrock AgentCore<br/>Memory"]
+    L --> K["AWS SSM<br/>Parameter Store<br/>(encrypted AI key)"]
+    L --> AI["Google Gemini<br/>(flash-lite models)"]
     E["EventBridge<br/>every 5 min"] -. keep warm .-> L
 ```
 
 | AWS service | What it does here |
 |---|---|
-| **Amazon Bedrock** (Nova Lite via the APAC inference profile) | Turns a messy report into a draft record, writes the handover summary, and answers questions from the saved reports only |
-| **Bedrock AgentCore Memory** | Long-term memory of the place names crews actually use |
-| **AWS Lambda** | One Python function: the agent, its routes and the business rules |
-| **Amazon DynamoDB** | Single-table store for issues, their timelines and idempotency keys; versioned writes so two workers can't overwrite each other |
+| **AWS Lambda** | One Python function: the agent, its routes and the business rules. It calls the AI and checks every answer against the saved reports |
+| **Amazon DynamoDB** | Single-table store for issues, their timelines, idempotency keys and the place names crews teach the agent; versioned writes so two workers can't overwrite each other |
+| **AWS SSM Parameter Store** | Keeps the AI's API key encrypted, out of the code |
 | **Amazon API Gateway** | HTTP API with rate limits that protect the demo |
 | **AWS Amplify Hosting** | Serves the phone-first web app |
 | **Amazon EventBridge** | Keeps the function warm so the first person to open the app doesn't wait |
 | **AWS SAM** | The whole backend is one template: [infra/template.yaml](infra/template.yaml) |
 
+The AI is **Google Gemini** (flash-lite models). It turns a messy report into a draft record, writes the handover summary, and answers questions from the saved reports only.
+
 ### Built to be trusted on a cold morning
 
 - **A human confirms every record.** The AI drafts and a worker saves. Text in a report that tries to give the agent orders is ignored.
 - **The agent never guesses.** Answers cite the saved reports they came from, and remembered place names are only ever suggestions.
-- **It keeps working when the AI doesn't.** If Bedrock is slow or unavailable, a backup model (Google Gemini) takes over. If that fails too, a rule-based agent takes over within seconds. The page always shows which one answered: "AI draft · Amazon Bedrock", "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 15-case eval ([backend/eval](backend/eval/bedrock_eval.py)).
+- **It keeps working when the AI doesn't.** The agent tries three Gemini models in turn. If none answers within seconds, a rule-based agent takes over. The page always shows which one answered: "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 18-case eval as Gemini ([backend/eval](backend/eval/bedrock_eval.py)).
 - **Safe on a bad network.** Pressing Save twice, or retrying after a dropped connection, never creates duplicates. When a reply never arrives, the app keeps the report on screen and says so.
 - **Safe with several workers at once.** Conditional writes plus automatic retry mean six people updating the same issue at once all get saved, in order.
-
-> **Status, 19 Dec:** our new AWS account is waiting for AWS to approve Bedrock and AgentCore (support case open). Until then the live demo uses the backup model (Google Gemini, called from the same Lambda, with its key encrypted in AWS SSM Parameter Store) or the rule-based agent, and keeps learned place names in DynamoDB. Both switch to Bedrock and AgentCore automatically once AWS approves the account, with no code change.
 
 ## Run locally (no AWS needed)
 
@@ -62,7 +61,7 @@ python scripts/local_server.py
 ```
 
 Open http://localhost:8000. It uses an in-memory store, the demo scenario and the rule-based agent.
-To use Bedrock locally: `$env:LLM_PROVIDER="bedrock"; python scripts/local_server.py` (needs AWS credentials and model access).
+To use the AI locally (needs `aws login`; the key is read from AWS): `$env:LLM_PROVIDER="bedrock"; $env:BACKUP_AI_KEY_PARAM="/winter-shift-handover/backup-ai-key"; python scripts/local_server.py`.
 
 ## Tests
 
@@ -77,9 +76,9 @@ cd backend; ..\.venv\Scripts\python -m pytest -q
 - the place-name memory;
 - concurrent updates and idempotency;
 - DynamoDB, using moto;
-- API errors and the Bedrock fallback.
+- API errors and the fall-back from the AI to the rules.
 
-Separately, the 15-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (Bedrock, then the Gemini backup) or `--rules` (the fallback). Gemini scores 15/15; so do the rules.
+Separately, the 18-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (the AI) or `--rules` (the fallback). Gemini scores 18/18; so do the rules.
 
 ## Deploy
 

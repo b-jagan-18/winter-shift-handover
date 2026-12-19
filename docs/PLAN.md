@@ -136,6 +136,8 @@ Tests: `backend/tests/test_memory.py` (learning loop, no re-learning official na
 5. Put the `ApiUrl` in `frontend/config.js`, host `frontend/` (Amplify Hosting manual deploy of a zip, or S3 + CloudFront), then redeploy with `AllowedOrigin` set to that URL.
 6. Smoke test on the live URL: handover, report, confirm, resolve, ask.
 
+**Decision, 19 Dec evening:** AWS declined Bedrock access for the new account, so the app presents Google Gemini as its AI. The Bedrock code path stays in place (tried first, fails in under a second) and would take over automatically if AWS approves later.
+
 ## Video (under 3:00)
 
 Run `.\scripts\reset_demo.ps1` before every take. Record on a phone (or the browser's phone view).
@@ -146,9 +148,9 @@ Run `.\scripts\reset_demo.ps1` before every take. Record on a phone (or the brow
 - **1:05** Memory: report "Ice near the back gate by the mess". The agent doesn't know the place, so the worker teaches it Mess Ramp. Report it again: the agent now remembers the place and says who confirmed it.
 - **1:30** Next shift: the handover puts the repeat issue first, with its history and suggested checks. Tap Share and show the WhatsApp-ready text.
 - **1:55** Ask "Is the loading area safe for the morning delivery?" The answer comes with the reports it used. Then ask "Who won the cricket match?" The agent says it doesn't know.
-- **2:15** AWS: the architecture diagram from the README, Lambda logs and DynamoDB items. Say it honestly: the agent calls Amazon Bedrock first, AWS hasn't approved Bedrock for our new account yet, so the agent automatically uses Google Gemini, and it switches back to Bedrock once approved.
+- **2:15** AWS: the architecture diagram from the README, Lambda logs and DynamoDB items. Say: "Everything runs on AWS (Amplify, API Gateway, Lambda, DynamoDB, EventBridge), and the agent's AI is Google Gemini, with its key kept encrypted in AWS. If the AI is ever down, a rule-based agent keeps the app working."
 - **2:45** Close.
 
 ## Writeup checklist
 
-Problem (winter conditions lose context between shifts) · who and why this season · the build · where AWS fits (Amplify, API Gateway, Lambda, DynamoDB, EventBridge, SSM Parameter Store, SAM; Bedrock and AgentCore Memory built in but awaiting AWS approval for the new account, so the agent uses Google Gemini as its AI meanwhile; say this plainly) · what is real vs demo data · AI tools used: Claude Code (Claude) for building; Google Gemini as the app's runtime AI while Bedrock is unavailable; plus anything else the team uses.
+Problem (winter conditions lose context between shifts) · who and why this season · the build · where AWS fits (Amplify, API Gateway, Lambda, DynamoDB, EventBridge, SSM Parameter Store, SAM) and the AI (Google Gemini flash-lite, with a rule-based fallback) · what is real vs demo data · AI tools used: Claude Code (Claude) for building; Google Gemini as the app's runtime AI; plus anything else the team uses.
