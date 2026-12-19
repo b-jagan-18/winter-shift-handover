@@ -178,6 +178,11 @@ class RuleBasedLLM:
                     f"Reported {_times(len(ups))}; latest on {ist(latest['created_at'])}: {latest['observation'].rstrip('.')}.")
             if latest.get("action_taken"):
                 line += f" Action: {latest['action_taken'].rstrip('.')}."
+            if re.search(r"\b(who|whom|kisne|kaun)\b", question, re.I):  # "who salted it?": name each person's action
+                done = [f"{u['author']} ({ist(u['created_at'])}: {u['action_taken'].rstrip('.')})"
+                        for u in ups if u.get("author") and u.get("action_taken")]
+                if done:
+                    line += " Done by: " + "; ".join(done) + "."
             lines.append(line)
             cites.extend(u["update_id"] for u in ups)
         return {"answer": "\n".join(lines), "cites": cites}

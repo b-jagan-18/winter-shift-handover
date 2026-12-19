@@ -44,6 +44,9 @@ def normalize(text: str) -> str:
 
 _WORD_MAP = {"northern": "north", "southern": "south", "eastern": "east", "western": "west"}
 _FILLER = {"the", "a", "an", "of", "near", "by", "at", "in", "on", "to", "for"}
+# Little words that are never part of a place's name, so a fuzzy match can't rest on them.
+_NOT_NAME = _FILLER | {"is", "are", "was", "were", "be", "it", "its", "and", "or", "has", "have", "had", "not",
+                       "no", "pe", "par", "me", "mein", "ka", "ki", "ke", "hai", "we", "i", "this", "that"}
 
 
 def _stem(word: str) -> str:
@@ -109,6 +112,8 @@ class LocationDirectory:
                 p = canon(phrase)
                 n = len(p.split())
                 for i in range(max(1, len(words) - n + 1)):
+                    if not self._fuzzy_ok(words[i:i + n], p.split()):
+                        continue
                     window = " ".join(words[i:i + n])
                     score = difflib.SequenceMatcher(None, window, p).ratio()
                     if score >= fuzzy_cutoff:
@@ -128,6 +133,20 @@ class LocationDirectory:
             clear = top["score"] >= 0.88 and (len(ranked) == 1 or top["score"] - ranked[1]["score"] >= 0.1)
             return Resolution("ambiguous", ranked, top["location_id"] if clear else None)
         return Resolution("unknown", [])
+
+    @staticmethod
+    def _fuzzy_ok(window: list[str], phrase: list[str]) -> bool:
+        """A typo can be fuzzy-matched, a different word can't: "loding area" ~ "loading area", but
+        "hostel is" is not "hostel b" (a little word like "is" or "the" never stands in for a name word,
+        and a one- or two-letter word such as "b" must match exactly)."""
+        if len(window) != len(phrase):
+            return True  # one-word text against a longer name: the ratio alone decides
+        for w, p in zip(window, phrase):
+            if w == p:
+                continue
+            if w in _NOT_NAME or len(w) <= 2 or len(p) <= 2:
+                return False
+        return True
 
     @staticmethod
     def _words_close(phrase: str, words: list[str]) -> bool:

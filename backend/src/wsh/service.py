@@ -130,6 +130,23 @@ TOPIC_WORDS = [
 
 
 _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=timezone.utc)
+# Requests for writing, not questions about the site.
+CREATIVE_RE = re.compile(r"^\s*(?:please\s+)?(?:write|compose|make|create|sing|tell me|give me)\b.{0,30}?"
+                         r"\b(?:poems?|story|stories|jokes?|songs?|essay|haiku|rap|limerick)\b", re.I)
+
+# Place words too general to say "there's no report about it" ("any ice on this side?").
+_GENERIC_PLACE = {"side", "back", "front", "area", "floor", "wall", "corner", "stop", "place", "ground", "house",
+                  "station", "plant", "store", "room", "field", "court", "center", "centre", "building", "block"}
+# Words that never belong to the name of a thing ("is the library open?" -> "library").
+_NOT_SUBJECT = STOPWORDS | {
+    "is", "are", "was", "were", "be", "been", "anyone", "someone", "somebody", "who", "how", "why", "when", "where",
+    "here", "there", "near", "around", "inside", "outside", "behind", "beside", "next", "from", "with", "about",
+    "fix", "fixed", "fixing", "repair", "repaired", "check", "checked", "clean", "cleaned", "working", "work", "broken",
+    "safe", "unsafe", "ok", "okay", "fine", "closed", "now", "right", "currently", "yet", "already", "please", "tell",
+    "me", "us", "know", "can", "could", "should", "would", "will", "we", "you", "they", "our", "your", "my", "some",
+    "problem", "problems", "wrong", "happening", "happened", "going", "on", "in", "at", "by", "the", "a", "an",
+    "fire", "smoke", "today", "tonight", "yesterday", "morning", "night", "evening", "status", "update", "latest",
+}
 
 
 def _utc_iso(t: datetime) -> str:
@@ -562,7 +579,12 @@ class HandoverService:
     # ---------- questions ----------
     def ask(self, question) -> dict:
         question = _clean_text(question, "question")
+        if CREATIVE_RE.search(question):  # "write me a poem about snow" is not a question about the site
+            return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
         records = self._retrieve(question)
+        off = self._off_record(question, records)
+        if off is not None:
+            return off
         overview = self._overview(question)
         if overview is not None and overview.get("window"):
             # A dated question: only reports inside that window, so the answer can't mix days.
@@ -594,6 +616,56 @@ class HandoverService:
             return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
         return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True,
                 "engine": out.get("engine", "rules")}
+
+    def _off_record(self, question: str, records: list[dict]) -> dict | None:
+        """The question names a place or thing that no known place and no saved report mentions ("is the
+        library open?", "who fixed the pool heater?"). Then nothing on record is about it, so the answer
+        says exactly that instead of answering with other places' reports. If the word is a landmark in a
+        known place's other names ("entrance by the library"), that place's issues are given as nearby.
+        None when the question is about something on record."""
+        from .llm import CATEGORY_WORDS
+        from .memory import NOT_A_PLACE, PLACE_WORD
+
+        if self.locations.resolve(question).status != "unknown":
+            return None
+        toks = canon(question).split()
+        name_words = set(canon(" ".join(loc.name for loc in self.locations.locations)).split())
+        said = set(canon(" ".join(f"{r.get('observation', '')} {r.get('action_taken', '')} {r.get('remaining_concern', '')} "
+                                  f"{r.get('issue_title', '')}" for r in records)).split())
+        topic = [pat for _, pat in [*CATEGORY_WORDS, *TOPIC_WORDS]]
+        for i, t in enumerate(toks):
+            if (not PLACE_WORD.fullmatch(t) or t in _GENERIC_PLACE or t in name_words or t in said
+                    or any(re.fullmatch(p, t, re.I) for p in topic)):
+                continue
+            # The thing's name: this word with the words around it ("swimming pool heater").
+            lo, hi = i, i + 1
+            def part(w):  # "icy" in "is the road icy?" is the condition, not part of the name
+                return w not in _NOT_SUBJECT and len(w) > 2 and not NOT_A_PLACE.search(w)
+            while lo > 0 and i - lo < 2 and part(toks[lo - 1]):
+                lo -= 1
+            while hi < len(toks) and hi - i < 2 and part(toks[hi]):
+                hi += 1
+            thing = " ".join(toks[lo:hi])
+            text = f"There's no saved report about the {thing}, so I can't say anything about it."
+            # A landmark in a known place's other names: that place is nearby.
+            near = [loc for loc in self.locations.locations if any(t in canon(a).split() for a in loc.aliases)]
+            if len(near) != 1:
+                return {"answer": text + " If there's a problem there, report it so the next crew knows.",
+                        "sources": [], "grounded": False}
+            loc = near[0]
+            here = [i for i in self.store.list_issues() if i.location_id == loc.location_id]
+            sources = []
+            for issue in here:
+                ups = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at)
+                if ups:
+                    sources.append({**ups[-1].to_dict(), "location_name": loc.name,
+                                    "issue_status": issue.status, "issue_title": issue.title})
+            if here:
+                text += (f" Nearby, at {loc.name}: " + "; ".join(f"{i.title} is {i.status}" for i in here) + ".")
+            else:
+                text += f" Nothing has been reported at {loc.name} nearby either."
+            return {"answer": text, "sources": sources, "grounded": bool(sources), "engine": "rules"}
+        return None
 
     def _focus(self, question: str, records: list[dict]) -> list[dict]:
         """Keep only reports about what the question names: its place, and its type of problem (by issue type

@@ -192,7 +192,8 @@ def test_ask_open_near_loading_area(seeded):
 def test_ask_without_records_says_it_does_not_know(seeded):
     svc, _ = seeded
     out = svc.ask("Did anyone fix the swimming pool chlorine?")
-    assert out == {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
+    assert out["sources"] == [] and out["grounded"] is False
+    assert out["answer"].startswith("There's no saved report about the swimming pool chlorine")
 
 
 def test_ask_drops_citations_it_did_not_retrieve(seeded):
@@ -407,7 +408,9 @@ def test_campus_questions_with_nothing_reported_get_good_news(seeded, q, must):
 @pytest.mark.parametrize("q", ["Who won the cricket match yesterday?", "Tell me a joke", "Did anyone fix the swimming pool chlorine?"])
 def test_unrelated_questions_still_get_i_dont_know(seeded, q):
     svc, _ = seeded
-    assert svc.ask(q)["answer"] == "I don't have a saved report about that."
+    out = svc.ask(q)
+    assert out["sources"] == [] and out["grounded"] is False and "all_clear" not in out
+    assert out["answer"] == "I don't have a saved report about that." or out["answer"].startswith("There's no saved report about")
 
 
 def test_handover_summary_cache_is_versioned_by_the_data(seeded):
@@ -452,3 +455,54 @@ def test_all_clear_handover_needs_no_ai(svc):
 
     svc.llm = NoAI()
     assert svc.handover(hours=12)["summary"].startswith("All clear")
+
+
+# ---- tester report, 20 Dec: Ask must not answer about places or things no report mentions ----
+def test_ask_unknown_thing_says_no_report(seeded):
+    svc, _ = seeded
+    for q in ["Who fixed the pool heater?", "Did anyone fix the swimming pool heater?", "Is the gym heater working?"]:
+        a = svc.ask(q)
+        assert a["grounded"] is False and a["sources"] == [], q
+        assert "no saved report about the" in a["answer"], q
+        assert "Walkway" not in a["answer"] and "Hostel" not in a["answer"], q
+
+
+def test_ask_landmark_gives_only_the_nearby_place(seeded):
+    svc, _ = seeded
+    for q in ["Is the library open?", "What's open near the library?", "Is there a fire in the library?"]:
+        a = svc.ask(q)
+        assert "no saved report about the library" in a["answer"], q
+        assert {s["location_name"] for s in a["sources"]} <= {"North Entrance"}, q
+        assert "Hostel B" not in a["answer"] and "Loading" not in a["answer"], q
+
+
+def test_ask_known_place_still_answers(seeded):
+    svc, _ = seeded
+    a = svc.ask("What's still open near the loading bay?")
+    assert a["grounded"] and {s["location_name"] for s in a["sources"]} == {"Loading Area"}
+    a = svc.ask("Any ice on the path?")
+    assert a["grounded"]
+
+
+def test_ask_condition_word_not_part_of_thing(seeded):
+    svc, _ = seeded
+    assert "about the road," in svc.ask("Is the road icy?")["answer"]
+
+
+def test_ask_creative_request_refused(seeded):
+    svc, _ = seeded
+    a = svc.ask("Write me a poem about snow")
+    assert a["grounded"] is False and a["sources"] == []
+
+
+def test_rules_who_question_names_people(seeded):
+    svc, _ = seeded
+    a = svc.ask("Who salted the north entrance?")
+    assert a["grounded"] and "Done by:" in a["answer"]
+
+
+def test_draft_little_word_does_not_fuzzy_match_a_place(svc):
+    d = svc.draft_report("The bike shed near the hostel is icy. Salted it at 7 am.")
+    assert d["location"]["status"] == "unknown" and d["location"]["candidates"] == []
+    assert d["link_candidates"] == []
+    assert "bike shed" in d["place_phrase"]

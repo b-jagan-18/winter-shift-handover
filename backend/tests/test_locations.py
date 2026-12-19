@@ -54,3 +54,14 @@ def test_one_clear_typo_match_is_suggested_but_not_trusted():
     r = dirs.resolve("Loding area is foggy")
     assert r.status == "ambiguous" and r.suggested_id == "loading-area"
     assert dirs.resolve("The entrance is icy").suggested_id is None  # north or south: the worker chooses
+
+
+def test_fuzzy_needs_name_words_not_little_words():
+    from wsh.api import load_locations
+    d = load_locations()
+    assert d.resolve("near the hostel is icy").status == "unknown"
+    assert d.resolve("hostel is cold").candidates == []
+    # real typos still match
+    r = d.resolve("Loding area foggy")
+    assert r.candidates and r.candidates[0]["location_id"] == "loading-area"
+    assert d.resolve("hostel b geyser broken").location_id == "hostel-b-geysers"
