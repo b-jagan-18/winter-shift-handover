@@ -13,7 +13,7 @@ if ($key.Length -lt 20) { Write-Host "That doesn't look like an API key. Nothing
 # Check the key really works with the models the app uses (wsh/llm.py DEFAULT_BACKUP_MODELS) before saving.
 # Google's model list also shows models that new keys can't call, so this sends a tiny real request instead.
 $ok = $null
-foreach ($model in @("gemini-3.5-flash-lite", "gemini-3-flash-preview")) {
+foreach ($model in @("gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest")) {
     try {
         $body = @{ model = $model; max_tokens = 5; messages = @(@{ role = "user"; content = "Say OK" }) } | ConvertTo-Json -Depth 4
         Invoke-RestMethod -Method Post -Uri "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" `

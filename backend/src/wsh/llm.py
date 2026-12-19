@@ -260,7 +260,7 @@ class OpenAICompatibleModel:
     (encrypted) on AWS, or from the BACKUP_AI_KEY environment variable on a laptop."""
 
     def __init__(self, name: str, base_url: str, model: str, key: str | None = None,
-                 key_param: str | None = None, timeout_s: float = 8.0, opener=None):
+                 key_param: str | None = None, timeout_s: float = 6.0, opener=None):
         self.name = name
         self.base_url = base_url.rstrip("/")
         # "a,b": try model a, and model b if a is busy, retired or slow
@@ -309,8 +309,9 @@ class OpenAICompatibleModel:
         return _parse_json(data["choices"][0]["message"]["content"] or "")
 
 
-# Fast model first, a second one for when Google reports high demand. (gemini-2.5-* is closed to new keys.)
-DEFAULT_BACKUP_MODELS = "gemini-3.5-flash-lite,gemini-3-flash-preview"
+# Three fast models, so Google's brief "high demand" errors on one don't fall back to rules.
+# (gemini-2.5-* is closed to new keys; gemini-3-flash-preview often returns no JSON.)
+DEFAULT_BACKUP_MODELS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite-preview,gemini-flash-lite-latest"
 
 
 def _backup_models() -> str:
@@ -337,7 +338,8 @@ class BedrockLLM:
 
     name = "bedrock"
 
-    def __init__(self, model_id: str | None = None, client=None, cooldown_s: float = 60.0, backup=None):
+    def __init__(self, model_id: str | None = None, client=None, cooldown_s: float = 60.0, backup=None,
+                 backup_cooldown_s: float = 15.0):
         import boto3
 
         self.model_id = model_id or os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
@@ -350,6 +352,7 @@ class BedrockLLM:
         cfg = Config(connect_timeout=3, read_timeout=12, retries={"total_max_attempts": 1, "mode": "standard"})
         self.client = client or boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION"), config=cfg)
         self.backup = backup
+        self.backup_cooldown_s = backup_cooldown_s  # Google's hiccups are brief: retry it sooner
         self._backup_down_until = 0.0
         self.fallback = RuleBasedLLM()
 
@@ -366,7 +369,7 @@ class BedrockLLM:
             try:
                 return self.backup.complete(system, user), self.backup.name
             except Exception as e:  # noqa: BLE001
-                self._backup_down_until = time.monotonic() + self.cooldown_s
+                self._backup_down_until = time.monotonic() + self.backup_cooldown_s
                 errors.append(f"{self.backup.name}: {e}")
         raise RuntimeError("; ".join(errors) or "all AI models cooling down")
 
