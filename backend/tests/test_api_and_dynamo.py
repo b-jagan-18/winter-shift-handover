@@ -254,3 +254,35 @@ def test_answer_records_go_to_the_model_oldest_first():
     llm.answer("is the loading area safe?", recs)
     sent = json.loads(calls[0]["messages"][1]["content"])["records"]
     assert [r["observation"] for r in sent] == ["oldest", "newest"]
+
+
+def test_a_rate_limited_model_rests_while_the_others_answer():
+    import urllib.error
+
+    from wsh.llm import OpenAICompatibleModel
+
+    tried = []
+
+    def opener(req, timeout):
+        model = json.loads(req.data)["model"]
+        tried.append(model)
+        if model == "limited":
+            raise urllib.error.HTTPError(req.full_url, 429, "quota", {}, None)
+        return json.dumps({"choices": [{"message": {"content": '{"summary": "ok", "cites": []}'}}]}).encode()
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "limited,spare", key="k", opener=opener)
+    assert m.complete("s", "u1") == {"summary": "ok", "cites": []}
+    assert m.complete("s", "u2") == {"summary": "ok", "cites": []}
+    assert tried == ["limited", "spare", "spare"]  # the limited model is skipped for a minute
+
+
+def test_repeated_requests_reuse_the_ai_answer():
+    calls = []
+    backup = _fake_backup({"category": "slippery_surface", "observation": "Mess ramp icy", "action_taken": "",
+                           "action_time": "", "remaining_concern": "", "suggested_status": "open"}, calls)
+    llm = BedrockLLM(model_id="x", client=_Refused(), backup=backup)
+    first = llm.extract_report("Mess ramp icy")
+    second = llm.extract_report("Mess ramp icy")
+    assert first == second and len(calls) == 1  # one AI call for the same report
+    second["category"] = "changed"
+    assert llm.extract_report("Mess ramp icy")["category"] == "slippery_surface"  # callers get a copy

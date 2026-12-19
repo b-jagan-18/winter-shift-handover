@@ -1,31 +1,12 @@
 {
   "campus": "Pine Ridge Campus (fictional hill campus, all names made up)",
+  "note": "Times are relative to the moment the demo is reset; each action happened action_minutes_before its report.",
   "updates": [
-    {"key": "ne", "hours_ago": 30, "author": "Ravi (night shift)", "location_id": "north-entrance",
-     "category": "slippery_surface", "title": "Ice on North Entrance steps",
-     "observation": "Thin ice on the North Entrance steps after the evening frost.",
-     "action_taken": "Salted the steps", "action_time": "22:30", "status": "monitoring"},
-    {"key": "ne", "hours_ago": 14, "author": "Meena (morning shift)", "location_id": "north-entrance",
-     "category": "slippery_surface",
-     "observation": "North Entrance icy again before the 8 AM rush.",
-     "action_taken": "Salted it around 6:30", "action_time": "06:30",
-     "remaining_concern": "Still slippery by the end of the shift; salt supplies are low.", "status": "open"},
-    {"key": "geyser", "hours_ago": 9, "author": "Arjun (day shift)", "location_id": "hostel-b-geysers",
-     "category": "heating", "title": "Hostel B geysers not heating",
-     "observation": "Two geysers in Hostel B give only lukewarm water.",
-     "action_taken": "Reset the breakers", "action_time": "11:10",
-     "remaining_concern": "One geyser still not heating; electrician called.", "status": "open"},
-    {"key": "fog", "hours_ago": 4, "author": "Arjun (day shift)", "location_id": "loading-area",
-     "category": "low_visibility", "title": "Fog at the loading area",
-     "observation": "Dense fog at the loading area; delivery vans reversing blind.",
-     "action_taken": "Put out cones and switched on the flood light", "action_time": "16:40",
-     "status": "monitoring"},
-    {"key": "walk", "hours_ago": 40, "author": "Ravi (night shift)", "location_id": "main-walkway",
-     "category": "slippery_surface", "title": "Frost on the Main Walkway",
-     "observation": "Frost on the Main Walkway near the academic block.",
-     "action_taken": "Sanded the path", "action_time": "05:50", "status": "monitoring"},
-    {"key": "walk", "hours_ago": 26, "author": "Meena (morning shift)", "location_id": "main-walkway",
-     "category": "slippery_surface", "observation": "Main Walkway dry and clear after the sun came out.",
-     "status": "resolved"}
+    {"key": "ne", "hours_ago": 30, "author": "Ravi", "location_id": "north-entrance", "category": "slippery_surface", "title": "Ice on North Entrance steps", "observation": "Thin ice on the North Entrance steps after the frost.", "action_taken": "Salted the steps", "status": "monitoring", "action_minutes_before": 20},
+    {"key": "ne", "hours_ago": 14, "author": "Meena", "location_id": "north-entrance", "category": "slippery_surface", "observation": "North Entrance steps icy again; people slipping.", "action_taken": "Salted the steps again", "remaining_concern": "Still slippery by the end of the shift; salt supplies are low.", "status": "open", "action_minutes_before": 20},
+    {"key": "geyser", "hours_ago": 9, "author": "Arjun", "location_id": "hostel-b-geysers", "category": "heating", "title": "Hostel B geysers not heating", "observation": "Two geysers in Hostel B give only lukewarm water.", "action_taken": "Reset the breakers", "remaining_concern": "One geyser still not heating; electrician called.", "status": "open", "action_minutes_before": 20},
+    {"key": "fog", "hours_ago": 4, "author": "Arjun", "location_id": "loading-area", "category": "low_visibility", "title": "Fog at the loading area", "observation": "Dense fog at the loading area; delivery vans reversing blind.", "action_taken": "Put out cones and switched on the flood light", "status": "monitoring", "action_minutes_before": 20},
+    {"key": "walk", "hours_ago": 40, "author": "Ravi", "location_id": "main-walkway", "category": "slippery_surface", "title": "Frost on the Main Walkway", "observation": "Frost on the Main Walkway near the academic block.", "action_taken": "Sanded the path", "status": "monitoring", "action_minutes_before": 20},
+    {"key": "walk", "hours_ago": 26, "author": "Meena", "location_id": "main-walkway", "category": "slippery_surface", "observation": "Main Walkway dry and clear now.", "status": "resolved"}
   ]
 }

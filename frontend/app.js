@@ -6,7 +6,7 @@ const CATEGORIES = {
   lighting: "Lighting", other: "Other",
 };
 const CATEGORY_ICON = {
-  slippery_surface: "🧊", low_visibility: "🌫️", heating: "🔥", plumbing: "🚰", supplies: "📦", lighting: "💡", other: "📝",
+  slippery_surface: "🧊", low_visibility: "☁️", heating: "🔥", plumbing: "🚰", supplies: "📦", lighting: "💡", other: "📝",
 };
 const STATUS_LABEL = { open: "Open", monitoring: "Monitoring", resolved: "Resolved" };
 const ENGINE_LABEL = { bedrock: "Amazon Bedrock", gemini: "Google Gemini" };
@@ -353,7 +353,8 @@ function renderDraft() {
     preselect = reopen.issue_id;
     notes.push(`You said it's back, so this will <b>reopen "${esc(reopen.title)}"</b> and keep its history. Choose "A new issue" if it's something different.`);
   } else if (reopen) notes.push("A resolved issue of this kind exists here. Choose it under \"Add to\" to reopen it, or keep \"A new issue\".");
-  const others = (ex.also_mentions || []).filter((c) => c !== ex.category && CATEGORIES[c]);
+  // Low supplies are part of the same story (the concern, and a handover check), so they need no separate report.
+  const others = (ex.also_mentions || []).filter((c) => c !== ex.category && c !== "supplies" && CATEGORIES[c]);
   if (others.length) notes.push(`Your report also mentions <b>${others.map((c) => esc(CATEGORIES[c].toLowerCase())).join(", ")}</b>. Save this one, then report that separately so each problem keeps its own history.`);
   $("#review-notes").innerHTML = notes.map((n) => `<p class="note">${n}</p>`).join("");
 
@@ -427,6 +428,7 @@ $("#review").addEventListener("submit", (e) => {
         observation: $("#f-observation").value.trim(), action_taken: $("#f-action").value.trim(),
         action_time: $("#f-time").value.trim(), remaining_concern: $("#f-concern").value.trim(),
         status: $("#f-status").value, author: author(), source_text: draft.source_text,
+        title: draft.extraction.title || "", // the AI's short title for a new issue
         place_phrase: $("#phrase-row").hidden ? "" : $("#f-phrase").value.trim(),
       });
       toast(saved.learned

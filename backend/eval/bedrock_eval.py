@@ -84,7 +84,10 @@ def main() -> int:
         backup = f", backup {llm.backup.name} {llm.backup.model}" if llm.backup else ""
         print(f"model {llm.model_id} in {llm.client.meta.region_name}{backup}\n")
     passed = 0
-    for text, expect in CASES:
+    pace = 0.0 if "--rules" in sys.argv else 4.0  # a realistic pace: the free AI tier limits requests per minute
+    for n, (text, expect) in enumerate(CASES):
+        if n and pace:
+            time.sleep(pace)
         t0 = time.time()
         out = llm.extract_report(text)
         ms = int((time.time() - t0) * 1000)

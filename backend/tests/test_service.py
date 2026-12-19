@@ -343,3 +343,26 @@ def test_dated_question_lists_exactly_that_days_issues(seeded):
     out = svc.ask(q)
     assert out["grounded"] and all(start <= _parse_time(s["created_at"]) < end for s in out["sources"])
     assert out["answer"].startswith(f"{ov['counts']['total']} issue")  # the total and the list agree
+
+
+def test_new_issue_titles_are_short_and_never_cut_mid_word(svc):
+    long_obs = "The lights along the main walkway are flickering repeatedly making it difficult to see at night"
+    out = svc.confirm_update({"request_id": "t-long", "location_id": "main-walkway", "category": "lighting",
+                              "observation": long_obs, "status": "open", "author": "Ravi"})
+    title = out["issue"]["title"]
+    assert len(title) <= 60 and long_obs.startswith(title) and long_obs[len(title)] == " "
+    out = svc.confirm_update({"request_id": "t-ai", "location_id": "main-walkway", "category": "lighting",
+                              "observation": long_obs, "title": "Flickering lights on Main Walkway.", "status": "open",
+                              "author": "Ravi"})
+    assert out["issue"]["title"] == "Flickering lights on Main Walkway"
+
+
+def test_ask_finds_work_by_a_worker_name(seeded):
+    svc, _ = seeded
+    assert {r["author"] for r in svc._retrieve("What did Arjun do?")} == {"Arjun"}
+
+
+def test_hostel_b_alone_means_the_geysers():
+    from wsh.api import load_locations
+
+    assert load_locations().resolve("hostel b mein garam paani nahi aa raha").location_id == "hostel-b-geysers"

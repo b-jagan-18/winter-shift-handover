@@ -50,7 +50,7 @@ The AI is **Google Gemini** (flash-lite models). It turns a messy report into a 
 
 - **A human confirms every record.** The AI drafts and a worker saves. Text in a report that tries to give the agent orders is ignored.
 - **The agent never guesses.** Answers cite the saved reports they came from, and remembered place names are only ever suggestions.
-- **It keeps working when the AI doesn't.** The agent tries three Gemini models in turn. If none answers within seconds, a rule-based agent takes over. The page always shows which one answered: "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 18-case eval as Gemini ([backend/eval](backend/eval/bedrock_eval.py)).
+- **It keeps working when the AI doesn't.** The agent tries four Gemini models in turn; a model that hits its limit rests while the others answer, and repeat requests reuse the AI's earlier answer for 10 minutes. If none answers within seconds, a rule-based agent takes over. The page always shows which one answered: "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 18-case eval as Gemini ([backend/eval](backend/eval/bedrock_eval.py)).
 - **Safe on a bad network.** Pressing Save twice, or retrying after a dropped connection, never creates duplicates. When a reply never arrives, the app keeps the report on screen and says so.
 - **Safe with several workers at once.** Conditional writes plus automatic retry mean six people updating the same issue at once all get saved, in order.
 
@@ -70,7 +70,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-147 tests cover:
+152 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;
@@ -78,7 +78,7 @@ cd backend; ..\.venv\Scripts\python -m pytest -q
 - DynamoDB, using moto;
 - API errors and the fall-back from the AI to the rules.
 
-Separately, the 18-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (the AI) or `--rules` (the fallback). Gemini scores 18/18; so do the rules.
+A stress test of 30 messy reports and 32 questions (Hinglish, typos, dates, off-topic) also passes in full. Separately, the 18-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (the AI) or `--rules` (the fallback). Gemini scores 18/18; so do the rules.
 
 ## Deploy
 

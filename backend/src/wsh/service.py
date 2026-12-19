@@ -120,6 +120,15 @@ TOPIC_WORDS = [
 _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=timezone.utc)
 
 
+def _short_title(title, observation: str, limit: int = 60) -> str:
+    """The AI's short title if it gave one, else the observation, cut at a word boundary (no mid-word cuts)."""
+    text = (title if isinstance(title, str) and title.strip() else observation).strip()
+    text = re.sub(r"\s+", " ", text).rstrip(" .")
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return text[:1].upper() + text[1:] if text else observation[:limit]
+
+
 def _parse_time(iso: str) -> datetime:
     try:
         t = datetime.fromisoformat(iso)
@@ -241,7 +250,7 @@ class HandoverService:
         new_issue = None
         if not issue_id:
             new_issue = Issue(location_id=location_id, category=category,
-                              title=(payload.get("title") or observation[:80]).rstrip(" .") or observation[:80])
+                              title=_short_title(payload.get("title"), observation))
 
         update = Update(
             issue_id=issue_id or new_issue.issue_id, kind="report", observation=observation, author=author,
@@ -560,7 +569,7 @@ class HandoverService:
             updates = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at, reverse=True)
             for rank, u in enumerate(updates):
                 text_words = set(canon(f"{u.observation} {u.action_taken} {u.remaining_concern} "
-                                       f"{issue.title} {issue.category}").split())
+                                       f"{issue.title} {issue.category} {u.author}").split())
                 score = len(words & text_words) + 2 * len(words & loc_words)
                 if issue.location_id in place_ids:
                     score += 5
