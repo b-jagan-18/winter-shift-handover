@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `191 passed`.
+Expected result: `192 passed`.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 
@@ -141,7 +141,7 @@ place names)  encrypted)            answers)
 | `models.py` | Defines the shapes of the data. An **Issue** is one problem at one place; it has a title, category, status, report count and a version number. An **Update** is one report or status change in an issue's history. Also lists the categories (slippery surface, low visibility, heating, plumbing, supplies, lighting, other) and their danger weights, and defines the errors: ValidationError → 400, NotFound → 404, Conflict → 409. |
 | `store.py` | Saving and loading. Two versions with the same functions: `InMemoryStore` (for the laptop and tests) and `DynamoStore` (for AWS). Writes are **conditional**: "save only if nobody changed this since I read it". |
 | `locations.py` | The place directory. It turns "mess ramp", "back of the mess" or "dining hall ramp" into one known place, using exact aliases first and fuzzy matching only as a *suggestion*. |
-| `llm.py` | The AI layer: carefully written instructions for three jobs (draft a record, write a handover summary, answer a question). It calls Google Gemini, trying four fast models in turn (a model over its limit rests while the others answer, and repeat requests reuse the earlier answer for 10 minutes); `RuleBasedLLM` is the backup that does the same three jobs with hand-written rules. (The code also has an Amazon Bedrock path, tried first, which AWS hasn't enabled for this account.) |
+| `llm.py` | The AI layer: carefully written instructions for three jobs (draft a record, write a handover summary, answer a question). It calls Google Gemini, trying five models in turn (a model over its limit rests while the others answer, and repeat requests reuse the earlier answer for 10 minutes); `RuleBasedLLM` is the backup that does the same three jobs with hand-written rules. (The code also has an Amazon Bedrock path, tried first, which AWS hasn't enabled for this account.) |
 | `service.py` | The business logic tying it all together: draft, confirm and save, change status, build the handover, answer questions. Everything important happens here. |
 | `duplicates.py` | Decides whether a new report is the same problem as an open issue at that place: a similarity score (same specific condition, shared words, "again"/"still"), thresholds (70% same, 45–70% maybe, below that different), and the AI compares descriptions on close calls. Always a suggestion with a reason. |
 | `metrics.py` | Per-request timings: one log line per request with total, database and AI time, call counts and AI cache hits. It never logs report text, questions or names. The same numbers go to the browser in a `Server-Timing` header. |

@@ -386,3 +386,29 @@ def test_every_request_is_timed_without_logging_reports(seeded, svc, caplog):
     assert "SECRET" not in caplog.text and "db;dur=" in resp["headers"]["Server-Timing"]
     handler({"requestContext": {"http": {"method": "GET"}}, "rawPath": "/issues/iss_123"}, service=svc)
     assert json.loads(caplog.records[-1].getMessage())["timing"] == "GET /issues/{id}"  # ids aren't logged
+
+
+def test_a_used_up_daily_limit_rests_the_model_for_hours():
+    import io
+    import urllib.error
+
+    from wsh.llm import OpenAICompatibleModel, _rest_seconds
+
+    tried = []
+    day = '{"error": {"code": 429, "details": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}, {"retryDelay": "51448s"}]}}'
+
+    def opener(req, timeout):
+        model = json.loads(req.data)["model"]
+        tried.append((model, timeout))
+        if model == "daily-limited":
+            raise urllib.error.HTTPError(req.full_url, 429, "quota", {}, io.BytesIO(day.encode()))
+        return json.dumps({"choices": [{"message": {"content": '{"summary": "ok", "cites": []}'}}]}).encode()
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "daily-limited,gemini-helium", key="k", opener=opener)
+    assert m.complete("s", "u") == {"summary": "ok", "cites": []}
+    assert tried == [("daily-limited", 5.0), ("gemini-helium", 10.0)]  # the slow model gets longer
+    rest = m._down["daily-limited"] - __import__("time").monotonic()
+    assert 21500 < rest <= 21600  # skipped for hours (Google said 14 h; capped at 6 h), not retried every minute
+    minute = urllib.error.HTTPError("u", 429, "rpm", {}, io.BytesIO(b'{"quotaId": "PerMinute"}'))
+    minute.detail = '{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}'
+    assert _rest_seconds(minute) == 60.0

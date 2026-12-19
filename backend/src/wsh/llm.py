@@ -358,11 +358,22 @@ class OpenAICompatibleModel:
         }).encode("utf-8")
         req = urllib.request.Request(f"{self.base_url}/chat/completions", data=body, method="POST", headers={
             "content-type": "application/json", "authorization": f"Bearer {self._api_key()}"})
-        if self._opener:
-            raw = self._opener(req, self.timeout_s)
-        else:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310 (fixed https URL)
-                raw = resp.read()
+        import urllib.error
+
+        timeout = SLOW_MODEL_TIMEOUTS.get(model, self.timeout_s)
+        try:
+            if self._opener:
+                raw = self._opener(req, timeout)
+            else:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (fixed https URL)
+                    raw = resp.read()
+        except urllib.error.HTTPError as e:
+            # Keep Google's explanation: a used-up *daily* limit means skipping the model for hours, not a minute.
+            try:
+                e.detail = (e.read() or b"").decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                e.detail = ""
+            raise
         data = json.loads(raw)
         return _parse_json(data["choices"][0]["message"]["content"] or "")
 
@@ -370,13 +381,19 @@ class OpenAICompatibleModel:
 # Three fast models, so Google's brief "high demand" errors on one don't fall back to rules.
 # (gemini-2.5-* is closed to new keys; gemini-3-flash-preview often returns no JSON.)
 DEFAULT_BACKUP_MODELS = ("gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite-preview,"
-                         "gemini-3-flash-preview")
+                         "gemini-3-flash-preview,gemini-helium")
+# Slower models get longer to answer (still well inside the API's 30 s limit once the others are resting).
+SLOW_MODEL_TIMEOUTS = {"gemini-helium": 10.0}
 
 
 def _rest_seconds(error: Exception) -> float:
     """How long to skip a model after it fails: over its quota (429) for a minute, gone (404) for an hour,
     busy or slow briefly."""
     code = getattr(error, "code", None)
+    if code == 429 and "PerDay" in (getattr(error, "detail", "") or ""):
+        # The free tier's daily limit: skip until Google's stated reset, at most 6 hours.
+        m = re.search(r'"retryDelay":\s*"(\d+)s"', error.detail)
+        return min(float(m.group(1)) if m else 3600.0, 6 * 3600.0)
     if code == 429:
         return 60.0
     if code == 404:
