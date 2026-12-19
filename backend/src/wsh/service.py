@@ -110,6 +110,11 @@ def _time_window(q: str, now: datetime) -> tuple[datetime | None, datetime | Non
     return None, None, ""
 
 
+STATUS_RE = re.compile(r"\b(open|resolved|fixed|safe|ok|okay|fine|clear|working|problem|issue|wrong)\b", re.I)
+TOPIC_LABEL = {"slippery_surface": "ice or slippery surfaces", "low_visibility": "fog or visibility problems",
+               "heating": "heating or hot-water problems", "plumbing": "pipe or tap problems",
+               "lighting": "lighting problems", "supplies": "supply shortages", "other": "issues"}
+
 # Words that make a time question about the site's work.
 WORK_RE = re.compile(r"\b(happen\w*|crew|shift|new|latest|update\w*|done|did|report\w*|change\w*|fixed|"
                      r"treated|kiya|hua)\b", re.I)
@@ -574,8 +579,10 @@ class HandoverService:
                     item.pop("_record")
             if overview["counts"]["total"] == 0:
                 return self._no_match(question, overview)
+        if overview is None:
+            records = self._focus(question, records)
         if not records:
-            return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
+            return self._nothing_reported(question)
         try:
             out = self.llm.answer(question, records, overview) if overview is not None else self.llm.answer(question, records)
         except TypeError:  # an answerer that doesn't take an overview
@@ -588,9 +595,57 @@ class HandoverService:
         return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True,
                 "engine": out.get("engine", "rules")}
 
+    def _focus(self, question: str, records: list[dict]) -> list[dict]:
+        """Keep only reports about what the question names: its place, and its type of problem (by issue type
+        or by what the report says, so "salt is low" inside an ice report still answers "low on salt?")."""
+        from .llm import CATEGORY_WORDS
+
+        q = question.lower()
+        place = self.locations.resolve(question).location_id
+        if place:
+            name = self.locations.name_of(place)
+            records = [r for r in records if r.get("location_name") == name]
+        pats = [(c, pat) for c, pat in [*CATEGORY_WORDS, *TOPIC_WORDS] if re.search(pat, q, re.I)]
+        if pats and records:
+            cats = {c for c, _ in pats}
+            focused = [r for r in records if r.get("issue_category") in cats or any(
+                re.search(pat, f"{r.get('observation', '')} {r.get('remaining_concern', '')}", re.I)  # the problem, not the fix
+                for _, pat in pats)]
+            records = focused
+        return records
+
+    def _nothing_reported(self, question: str) -> dict:
+        """No saved report matches. For a question about the campus (a place, a type of problem, or "is
+        anything wrong?") that is good news, said plainly: nothing has been reported, so nothing needs
+        attention on record. Unrelated questions ("who won the match?") still get "I don't know"."""
+        from .llm import CATEGORY_WORDS
+
+        q = question.lower()
+        where = self.locations.resolve(question)
+        places = [c["name"] for c in where.candidates]
+        cats = [c for c, pat in [*CATEGORY_WORDS, *TOPIC_WORDS] if re.search(pat, q, re.I)]
+        if not (places or cats or GENERAL_RE.search(q) or STATUS_RE.search(q)):
+            return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
+        what = TOPIC_LABEL.get(cats[0], "issues") if cats else "issues"
+        where_txt = f" at {' or '.join(dict.fromkeys(places))}" if places else ""
+        return {"answer": f"Good news: no {what} have been reported{where_txt}, so nothing needs attention there on "
+                          f"record. If you've noticed something, report it so the next crew knows.",
+                "sources": [], "grounded": False, "all_clear": True, "engine": "rules"}
+
     def _no_match(self, question: str, overview: dict) -> dict:
-        """Nothing matches the filters: say so plainly, and give the place's current issues if one was named."""
-        text = f"No issues match that ({overview['filters_text']})."
+        """Nothing matches the filters: say so plainly (as good news when the question was about open issues
+        or a time period), and give the place's current issues if one was named."""
+        q = question.lower()
+        statuses = {st for st, pat in STATUS_FILTERS if re.search(pat, q)}
+        at = f" at {overview['place_name']}" if overview.get("place_name") else ""
+        if statuses == {"open"}:  # "anything open?": nothing is good news
+            when = f" {overview['since_text']}" if overview.get("since_text") else " right now"
+            text = f"Good news: there are no open issues{at}{when}, so nothing needs attention there on record."
+        elif not statuses:  # "what was reported on 1 Dec?"
+            text = f"Good news: no issues were reported{at} {overview.get('since_text') or ''}".rstrip() + \
+                   ", so nothing needs attention from that time on record."
+        else:
+            text = f"No issues match that ({overview['filters_text']})."
         sources = []
         place = self.locations.resolve(question).location_id
         if place:
@@ -658,6 +713,7 @@ class HandoverService:
             filters.append("place: " + self.locations.name_of(place))
         return {"issues": issues, "counts": {"total": len(issues), "by_status": by_status, "by_place": by_place},
                 "filters_text": ", ".join(filters) or "all issues, any status",
+                "since_text": since_text, "place_name": self.locations.name_of(place) if place else "",
                 "window": (since, until or _FAR_FUTURE) if since else None}
 
     def _retrieve(self, question: str, k: int = 12) -> list[dict]:
@@ -706,7 +762,7 @@ class HandoverService:
                 if score > 0:
                     scored.append((score, u.created_at, issue.issue_id, {
                         **u.to_dict(), "location_name": self.locations.name_of(issue.location_id),
-                        "issue_status": issue.status, "issue_title": issue.title,
+                        "issue_status": issue.status, "issue_title": issue.title, "issue_category": issue.category,
                     }))
         scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
         out, per_issue = [], {}

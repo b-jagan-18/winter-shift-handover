@@ -126,6 +126,7 @@ ul.updates li:first-child, ol.timeline li:first-child { border-top: 0; }
 .ask input { flex: 1; }
 .answer { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--ok); border-radius: var(--radius); padding: 12px 16px; margin-top: 16px; }
 .answer.none { border-left-color: var(--fog); }
+.answer.clear { border-left-color: var(--ok); background: #f2fbf4; }
 
 /* banner, dialogs, toast, footer */
 .banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 16px; background: #fdecec; color: var(--danger); border-bottom: 1px solid #f3c4c4; font-size: 14px; }

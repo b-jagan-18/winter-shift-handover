@@ -387,3 +387,68 @@ def test_fog_report_gets_a_visibility_check_not_a_supplies_check(svc):
     checks = [c["check"] for c in svc.handover(hours=12)["suggested_checks"]]
     assert not any("Supplies" in c for c in checks)
     assert any("visibility" in c.lower() for c in checks) and not any("deliveries" in c for c in checks)
+
+
+# ---------- all-clear answers and the summary cache ----------
+from wsh.llm import RuleBasedLLM  # noqa: E402
+@pytest.mark.parametrize("q, must", [
+    ("Is anything wrong at the mess ramp?", "no issues have been reported at Mess Ramp"),
+    ("Any lighting problems?", "no lighting problems have been reported"),
+    ("Is the store room ok?", "at Maintenance Store Room"),
+    ("Were any issues reported on December 1, 2026?", "no issues were reported on 1 Dec 2026"),
+])
+def test_campus_questions_with_nothing_reported_get_good_news(seeded, q, must):
+    svc, _ = seeded
+    out = svc.ask(q)
+    assert out["answer"].startswith("Good news") and must in out["answer"], out["answer"]
+    assert "safe" not in out["answer"].lower()  # never claims a place is safe: only that nothing was reported
+
+
+@pytest.mark.parametrize("q", ["Who won the cricket match yesterday?", "Tell me a joke", "Did anyone fix the swimming pool chlorine?"])
+def test_unrelated_questions_still_get_i_dont_know(seeded, q):
+    svc, _ = seeded
+    assert svc.ask(q)["answer"] == "I don't have a saved report about that."
+
+
+def test_handover_summary_cache_is_versioned_by_the_data(seeded):
+    svc, ids = seeded
+    calls = []
+
+    class AISummary(RuleBasedLLM):
+        def write_handover(self, sections):
+            calls.append(1)
+            return {**super().write_handover(sections), "engine": "gemini"}
+
+    svc.llm = AISummary()
+    svc.handover(hours=12)
+    svc.handover(hours=12)
+    assert len(calls) == 1  # same data, same window: one AI call
+    svc.handover(hours=24)
+    assert len(calls) == 2  # another window is another summary
+    svc.set_status(ids["fog"], {"status": "resolved", "note": "cleared", "author": "T", "request_id": "r-1"})
+    out = svc.handover(hours=12)
+    assert len(calls) == 3 and out["engine"] == "gemini"  # a status change means a fresh summary
+
+
+def test_rule_summaries_are_not_cached(seeded):
+    svc, _ = seeded
+    calls = []
+
+    class Rules(RuleBasedLLM):
+        def write_handover(self, sections):
+            calls.append(1)
+            return super().write_handover(sections)
+
+    svc.llm = Rules()
+    svc.handover(hours=12)
+    svc.handover(hours=12)
+    assert len(calls) == 2  # a fallback summary is retried, so the AI gets another chance
+
+
+def test_all_clear_handover_needs_no_ai(svc):
+    class NoAI(RuleBasedLLM):
+        def write_handover(self, sections):
+            raise AssertionError("no AI call when nothing is open")
+
+    svc.llm = NoAI()
+    assert svc.handover(hours=12)["summary"].startswith("All clear")

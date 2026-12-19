@@ -544,7 +544,9 @@ $("#ask-form").addEventListener("submit", (e) => {
       $("#answer").innerHTML = a.grounded
         ? `<div class="answer">${esc(a.answer).replace(/\n/g, "<br>")}</div>
            <h3>Based on these reports${engineName(a.engine) ? ` <span class="muted small">(answered by ${esc(engineName(a.engine))})</span>` : ""}</h3><ul class="updates">${a.sources.map(updateLine).join("")}</ul>`
-        : `<div class="answer none">🤷 ${esc(a.answer)}<div class="muted small">Nothing in the saved reports answers this, so the agent won't guess.</div></div>`;
+        : a.all_clear
+          ? `<div class="answer clear">✅ ${esc(a.answer)}<div class="muted small">Based on the saved reports: none of them mention this.</div></div>`
+          : `<div class="answer none">🤷 ${esc(a.answer)}<div class="muted small">Nothing in the saved reports answers this, so the agent won't guess.</div></div>`;
     } catch (err) {
       $("#answer").innerHTML = `<div class="answer none">⚠️ Couldn't get an answer. ${esc(err.message)}</div>`;
     }

@@ -16,7 +16,7 @@ Winter problems outlast a shift. A night crew salts an icy entrance and goes hom
 - **Hand over**: open issues come first, and repeat problems rank higher. The handover also shows what changed this shift, earlier history and suggested checks ("treated before but slippery again: consider sand or a sign").
 - **Share**: one tap sends the handover to the crew's group chat.
 - **Remember**: when a crew calls a place by a name the agent doesn't know ("the back gate by the mess"), the agent learns it once a worker confirms the location, and suggests it next time.
-- **Ask**: "What's still open near the loading area?" Answers come only from saved reports, which are shown alongside. If no report covers the question, the agent says it doesn't know instead of guessing.
+- **Ask**: "What's still open near the loading area?" Answers come only from saved reports, which are shown alongside. If nothing was reported about a place or problem, it says so as good news ("no issues have been reported at Mess Ramp, so nothing needs attention there on record"); for questions unrelated to the site, it says it doesn't know instead of guessing.
 
 All data is fictional (Pine Ridge Campus). The app knows only what workers report; it does not monitor anything live.
 
@@ -72,7 +72,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-181 tests cover:
+191 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;
