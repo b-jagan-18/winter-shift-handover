@@ -95,9 +95,8 @@ Details are in [docs/PLAN.md](docs/PLAN.md). For a plain-words tour of every fil
 - **Claude Code (Anthropic)** helped write the code, tests and docs.
 
 **Used inside the app (runtime AI):**
-- **Amazon Bedrock (Amazon Nova Lite)** is the agent's first choice for drafting records, writing handover summaries and answering questions. It's built in and tested, and waiting on AWS approval for our new account.
-- **Google Gemini** (`gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite-preview` and `gemini-flash-lite-latest` as backups) answers while Bedrock is unavailable. It's called from the same AWS Lambda function, and its API key is stored encrypted in AWS SSM Parameter Store.
-- A **rule-based agent** (no AI model) takes over if both are unavailable, so the app always works. The page always shows which one answered.
+- **Google Gemini** (`gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite-preview` and `gemini-flash-lite-latest` as backups) drafts records, writes handover summaries and answers questions. It's called from the app's AWS Lambda function, and its API key is stored encrypted in AWS SSM Parameter Store.
+- A **rule-based agent** (no AI model) takes over if Gemini is unavailable, so the app always works. The page always shows which one answered.
 
 The team will add any other tools used for the video or writeup before submitting.
 
