@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `164 passed`.
+Expected result: `176 passed`.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 
@@ -143,6 +143,7 @@ place names)  encrypted)            answers)
 | `locations.py` | The place directory. It turns "mess ramp", "back of the mess" or "dining hall ramp" into one known place, using exact aliases first and fuzzy matching only as a *suggestion*. |
 | `llm.py` | The AI layer: carefully written instructions for three jobs (draft a record, write a handover summary, answer a question). It calls Google Gemini, trying four fast models in turn (a model over its limit rests while the others answer, and repeat requests reuse the earlier answer for 10 minutes); `RuleBasedLLM` is the backup that does the same three jobs with hand-written rules. (The code also has an Amazon Bedrock path, tried first, which AWS hasn't enabled for this account.) |
 | `service.py` | The business logic tying it all together: draft, confirm and save, change status, build the handover, answer questions. Everything important happens here. |
+| `duplicates.py` | Decides whether a new report is the same problem as an open issue at that place: a similarity score (same specific condition, shared words, "again"/"still"), thresholds (70% same, 45–70% maybe, below that different), and the AI compares descriptions on close calls. Always a suggestion with a reason. |
 | `memory.py` | The agent's long-term memory of place nicknames, stored in DynamoDB (or in plain memory on a laptop). |
 | `api.py` | The Lambda entry point. It reads the web request, sends it to the right function in `service.py`, and turns errors into clean messages. It also answers the 5-minute keep-warm ping. |
 | `seed.py` | Loads the demo scenario into a store. |
@@ -181,6 +182,7 @@ place names)  encrypted)            answers)
 | `tests/test_api_and_dynamo.py` | The API routes and error codes, real DynamoDB behaviour (using moto, a fake AWS), the fall-back from the AI to the rules, timeouts and the warm-up ping |
 | `tests/test_concurrency_and_reset.py` | Many people saving at once, and the demo reset |
 | `tests/test_memory.py` | Learning and recalling place nicknames, on every storage backend |
+| `eval/duplicate_eval.py` | 12 same-problem / different-problem cases for duplicate detection. Passes 12/12 with the AI and with similarity alone. |
 | `eval/bedrock_eval.py` | 18 realistic winter reports with expected answers, used to score the AI. Gemini scores 18/18, and so does the rule-based backup. |
 
 ### Docs and other files

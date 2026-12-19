@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-from .locations import LocationDirectory
+from . import duplicates as dup
+from .locations import LocationDirectory, canon
 from .memory import InMemoryMemory, PlaceMemory, clean_phrase, extract_place_phrase
 from .models import (
     CATEGORIES, MAX_TEXT, STATUSES, Conflict, Issue, NotFound, StaleWrite, Update, ValidationError, now_iso,
@@ -219,6 +220,9 @@ class HandoverService:
                         "would_reopen": issue.status == "resolved",
                     })
         links.sort(key=lambda link: (not link["same_category"], link["status"] == "resolved"))
+        place_known = resolution.location_id or (remembered[0]["location_id"] if len({r["location_id"] for r in remembered}) == 1
+                                                 else resolution.suggested_id)
+        duplicate = self._duplicate_check(text, extraction, links, place_known) if place_known else None
         return {
             "source_text": text,
             "extraction": extraction,
@@ -228,11 +232,53 @@ class HandoverService:
                                       else resolution.suggested_id),
             "place_phrase": place_phrase,
             "link_candidates": links,
+            "duplicate": duplicate,
             "missing_fields": missing,
             # The worker must look at it before saving if anything is uncertain.
             "needs_confirmation": bool(missing or links),
             "llm": getattr(self.llm, "name", "unknown"),
         }
+
+    def _duplicate_check(self, text: str, extraction: dict, links: list[dict], place_id: str) -> dict | None:
+        """Same problem as an open issue here, or a different one? Scores every open issue of the same type
+        at the place, asks the AI on close calls, and applies the thresholds in duplicates.py."""
+        same = [l for l in links if not l["would_reopen"] and
+                self.store.get_issue(l["issue_id"]).location_id == place_id]
+        if not same:
+            return None
+        loc = self.locations.get(place_id)
+        place_words = set(canon(" ".join([loc.name, *loc.aliases])).split()) if loc else set()
+        report = " ".join(filter(None, [text, extraction.get("observation"), extraction.get("remaining_concern")]))
+        scored = []
+        for link in same:
+            ups = sorted(self.store.list_updates(link["issue_id"]), key=lambda u: u.created_at)[-3:]
+            history = " ".join([link["title"]] + [f"{u.observation} {u.remaining_concern}" for u in ups])
+            sim, why = dup.score(report, history, place_words, same_type=link["same_category"])
+            scored.append({"issue_id": link["issue_id"], "title": link["title"], "similarity": sim, "reason": why,
+                           "_history": [u.observation for u in ups]})
+        scored.sort(key=lambda c: -c["similarity"])
+        method = "similarity"
+        top = scored[0]["similarity"]
+        second = scored[1]["similarity"] if len(scored) > 1 else 0.0
+        close_call = (len(scored) > 1 and top - second < 0.2) or dup.POSSIBLE <= top < dup.LIKELY
+        compare = getattr(self.llm, "compare_duplicates", None)
+        if close_call and compare:
+            judged = compare(report, [{"issue_id": c["issue_id"], "title": c["title"], "recent_reports": c["_history"]}
+                                      for c in scored])
+            if judged:
+                by_id = {c["issue_id"]: c for c in scored}
+                for j in judged:
+                    c = by_id.get(j.get("issue_id"))
+                    p = j.get("same_probability")
+                    if c and isinstance(p, (int, float)) and 0 <= p <= 1:
+                        c["similarity"], c["reason"] = round(float(p), 2), (j.get("reason") or c["reason"])[:200]
+                scored.sort(key=lambda c: -c["similarity"])
+                method = "ai"
+        best = scored[0]
+        return {"decision": dup.decide(best["similarity"]), "issue_id": best["issue_id"], "title": best["title"],
+                "similarity": best["similarity"], "reason": best["reason"], "method": method,
+                "thresholds": {"likely": dup.LIKELY, "possible": dup.POSSIBLE},
+                "candidates": [{k: c[k] for k in ("issue_id", "title", "similarity")} for c in scored]}
 
     def confirm_update(self, payload: dict) -> dict:
         request_id = payload.get("request_id")

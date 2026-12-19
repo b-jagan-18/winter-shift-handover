@@ -12,6 +12,7 @@ Winter problems outlast a shift. A night crew salts an icy entrance and goes hom
 
 - **Report** by voice or text, in English or Hinglish ("namak dala 7 baje, abhi bhi slippery"). The agent drafts a structured record: place, condition, action, time, concern and status.
 - **Review**: the worker confirms or corrects every field, and nothing is saved before that. If a place name is unclear, the agent offers choices instead of guessing.
+- **Same problem or a new one?** The agent scores each open issue at that place for similarity (same specific condition, shared wording, "again"/"still"), and the AI compares the descriptions on close calls. It then suggests "same problem" (70% or more), "might be the same" (45–70%) or "a different problem", with the reason, for example "this report is about tripping; that issue is about no hot water". The worker decides.
 - **Hand over**: open issues come first, and repeat problems rank higher. The handover also shows what changed this shift, earlier history and suggested checks ("treated before but slippery again: consider sand or a sign").
 - **Share**: one tap sends the handover to the crew's group chat.
 - **Remember**: when a crew calls a place by a name the agent doesn't know ("the back gate by the mess"), the agent learns it once a worker confirms the location, and suggests it next time.
@@ -70,7 +71,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-164 tests cover:
+176 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;

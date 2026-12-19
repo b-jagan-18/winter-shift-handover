@@ -359,7 +359,22 @@ function renderDraft() {
   const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);
   const placeKnown = !!(loc.location_id || draft.suggested_location_id);
   let preselect = placeKnown ? same[0]?.issue_id || "" : "";
-  if (same.length && placeKnown) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
+  const dupe = placeKnown ? draft.duplicate : null;
+  if (dupe) {
+    // Duplicate check: same problem as an open issue here, or a different one? Always a suggestion.
+    const pct = Math.round(dupe.similarity * 100);
+    const how = dupe.method === "ai" ? "AI check" : "match";
+    if (dupe.decision === "likely") {
+      preselect = dupe.issue_id;
+      notes.push(`Same problem as <b>${esc(dupe.title)}</b> (${pct}% ${how}: ${esc(dupe.reason)}). It will be added to that issue's history.`);
+    } else if (dupe.decision === "possible") {
+      preselect = dupe.issue_id;
+      notes.push(`Might be the same problem as <b>${esc(dupe.title)}</b> (${pct}% ${how}: ${esc(dupe.reason)}). Check "Add to": choose "A new issue" if it's different.`);
+    } else {
+      preselect = "";
+      notes.push(`Looks like a <b>different problem</b> from ${esc(dupe.title)} (${pct}% ${how}: ${esc(dupe.reason)}), so it will start a new issue. Choose that issue under "Add to" if it's the same.`);
+    }
+  } else if (same.length && placeKnown) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
   else if (same.length) notes.push(`If it's ${esc(same[0].location_name)}, this may be a follow-up to <b>${esc(same[0].title)}</b>: choose it under "Add to".`);
   else if (reopen && saysAgain && placeKnown) {
     preselect = reopen.issue_id;
@@ -380,6 +395,8 @@ function renderDraft() {
     [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])],
     preselect);
   fillSelect($("#f-category"), Object.entries(CATEGORIES), ex.category in CATEGORIES ? ex.category : "other");
+  const linked = draft.link_candidates.find((l) => l.issue_id === preselect);
+  if (linked && linked.category in CATEGORIES) $("#f-category").value = linked.category; // a follow-up keeps its issue's type
   $("#f-observation").value = ex.observation || "";
   $("#f-action").value = ex.action_taken || "";
   $("#f-time").value = ex.action_time || "";
