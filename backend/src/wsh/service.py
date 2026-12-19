@@ -28,6 +28,37 @@ GENERAL_RE = re.compile(
 # Questions about a recent time window.
 RECENT_RE = re.compile(r"\b(last night|tonight|today|this morning|morning|night|evening|yesterday|recent\w*|latest|"
                        r"new|shift|crew|happened|abhi|aaj|kal raat|raat)\b", re.I)
+# Status words in a question ("which issues are resolved?").
+STATUS_FILTERS = [
+    ("resolved", r"\b(resolved|fixed|closed|solved|cleared|sorted)\b"),
+    ("monitoring", r"\b(monitor\w*|watch\w*|keep(?:ing)? an eye)\b"),
+    ("open", r"\b(open|unresolved|pending|outstanding|not (?:yet )?(?:fixed|resolved)|still)\b"),
+]
+# Words asking for a complete list or a count.
+ALL_RE = re.compile(r"\b(all|every|everything|total|count|how many|number of|list|regardless|summar\w*|overview|"
+                    r"across|whole|entire|saved|sab|saare|kitne)\b", re.I)
+
+
+def _time_window(q: str, now: datetime) -> tuple[datetime | None, str]:
+    """'in the last 12 hours' / 'today' / 'yesterday' / 'last night' / 'this week' -> (since, description)."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    midnight = now.astimezone(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+    m = re.search(r"\b(?:last|past|previous)\s+(\d{1,3})\s*(hours?|hrs?|h|days?|d|minutes?|mins?)\b", q)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        delta = timedelta(days=n) if unit.startswith("d") else timedelta(minutes=n) if unit.startswith("m") else timedelta(hours=n)
+        return now - delta, f"in the last {n} {unit}"
+    if re.search(r"\b(today|aaj)\b", q):
+        return midnight, "today"
+    if re.search(r"\b(yesterday|kal)\b", q):
+        return midnight - timedelta(days=1), "since yesterday"
+    if re.search(r"\b(last night|tonight|kal raat|overnight)\b", q):
+        return midnight - timedelta(hours=6), "since 6 PM yesterday"
+    if re.search(r"\b(this week|past week|last week)\b", q):
+        return now - timedelta(days=7), "in the last 7 days"
+    return None, ""
+
+
 # Words that make a time question about the site's work.
 WORK_RE = re.compile(r"\b(happen\w*|crew|shift|new|latest|update\w*|done|did|report\w*|change\w*|fixed|"
                      r"treated|kiya|hua)\b", re.I)
@@ -349,9 +380,24 @@ class HandoverService:
     def ask(self, question) -> dict:
         question = _clean_text(question, "question")
         records = self._retrieve(question)
+        overview = self._overview(question)
+        if overview is not None:
+            # Whole-campus question: the AI gets the complete filtered list, and each listed issue's
+            # latest report so it can cite it.
+            have = {r["update_id"] for r in records}
+            for item in overview["issues"]:
+                if item["latest_update_id"] not in have:
+                    records.append(item.pop("_record"))
+                else:
+                    item.pop("_record")
+            if overview["counts"]["total"] == 0:
+                return self._no_match(question, overview)
         if not records:
             return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
-        out = self.llm.answer(question, records)
+        try:
+            out = self.llm.answer(question, records, overview) if overview is not None else self.llm.answer(question, records)
+        except TypeError:  # an answerer that doesn't take an overview
+            out = self.llm.answer(question, records)
         by_id = {r["update_id"]: r for r in records}
         cites = [c for c in out.get("cites", []) if c in by_id]
         answer = re.sub(r"\s*\(?\bupd_[0-9a-f]+\b\)?", "", (out.get("answer") or "")).strip()
@@ -359,6 +405,74 @@ class HandoverService:
             return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
         return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True,
                 "engine": out.get("engine", "rules")}
+
+    def _no_match(self, question: str, overview: dict) -> dict:
+        """Nothing matches the filters: say so plainly, and give the place's current issues if one was named."""
+        text = f"No issues match that ({overview['filters_text']})."
+        sources = []
+        place = self.locations.resolve(question).location_id
+        if place:
+            here = [i for i in self.store.list_issues() if i.location_id == place]
+            for issue in here:
+                ups = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at)
+                if ups:
+                    sources.append({**ups[-1].to_dict(), "location_name": self.locations.name_of(place),
+                                    "issue_status": issue.status, "issue_title": issue.title})
+            if here:
+                text += " Right now there: " + "; ".join(f"{i.title} is {i.status}" for i in here) + "."
+        return {"answer": text, "sources": sources, "grounded": True, "engine": "rules"}
+
+    def _overview(self, question: str) -> dict | None:
+        """For questions about the whole campus ("which issues are resolved?", "list all open issues with
+        a total", "what was reported in the last 12 hours?"): the complete list of matching issues, with
+        exact counts, so the answer is never based on a sample. None for other questions."""
+        q = question.lower()
+        statuses = {s for s, pat in STATUS_FILTERS if re.search(pat, q)}
+        since, since_text = _time_window(q, datetime.now(timezone.utc))
+        # Only for asks about issues as a set: a status, a list or count, or a time window about the
+        # site's work. "Who won yesterday?" or "did anyone fix the pool?" are not.
+        timed = bool(since) and bool(WORK_RE.search(q) or GENERAL_RE.search(q))
+        if not (statuses or ALL_RE.search(q) or timed):
+            return None
+        where = self.locations.resolve(question)
+        place = where.location_id  # "resolved issues at North Entrance": only that place
+        if "open" in statuses:
+            statuses |= {"monitoring"}  # "open" to a crew means not resolved yet
+        issues = []
+        for issue in self.store.list_issues():
+            if statuses and issue.status not in statuses:
+                continue
+            if place and issue.location_id != place:
+                continue
+            updates = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at)
+            if not updates:
+                continue
+            if since and not any(_parse_time(u.created_at) >= since for u in updates):
+                continue
+            latest = updates[-1]
+            name = self.locations.name_of(issue.location_id)
+            issues.append({
+                "title": issue.title, "place": name, "status": issue.status, "category": issue.category,
+                "times_reported": issue.report_count, "first_reported": updates[0].created_at,
+                "last_update": latest.created_at, "last_action": issue.last_action, "last_concern": issue.last_concern,
+                "latest_update_id": latest.update_id,
+                "_record": {**latest.to_dict(), "location_name": name, "issue_status": issue.status, "issue_title": issue.title},
+            })
+        issues.sort(key=lambda i: (i["place"], i["last_update"]))
+        by_status: dict[str, int] = {}
+        by_place: dict[str, int] = {}
+        for i in issues:
+            by_status[i["status"]] = by_status.get(i["status"], 0) + 1
+            by_place[i["place"]] = by_place.get(i["place"], 0) + 1
+        filters = []
+        if statuses:
+            filters.append("status: " + " or ".join(sorted(statuses)))
+        if since_text:
+            filters.append(since_text)
+        if place:
+            filters.append("place: " + self.locations.name_of(place))
+        return {"issues": issues, "counts": {"total": len(issues), "by_status": by_status, "by_place": by_place},
+                "filters_text": ", ".join(filters) or "all issues, any status"}
 
     def _retrieve(self, question: str, k: int = 12) -> list[dict]:
         """Find the saved reports that can answer a question.

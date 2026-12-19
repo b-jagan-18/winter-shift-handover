@@ -253,3 +253,51 @@ def test_update_ids_never_show_in_the_answer_text(seeded, svc):
 
     svc.llm = Chatty()
     assert svc.ask("What is still open?")["answer"] == "North Entrance is icy."
+
+
+# ---------- issue #3: whole-campus lists, filters and totals ----------
+def test_which_issues_are_resolved(seeded):
+    svc, ids = seeded
+    ov = svc._overview("Which issues are currently resolved?")
+    assert [i["title"] for i in ov["issues"]] == ["Frost on the Main Walkway"] and ov["counts"]["total"] == 1
+    out = svc.ask("Which issues are currently resolved?")
+    assert out["grounded"] and "Frost on the Main Walkway" in out["answer"]
+
+
+def test_all_issues_regardless_of_status_has_the_exact_total(seeded):
+    svc, _ = seeded
+    ov = svc._overview("Give me a summary of all saved issues across the campus, regardless of their status.")
+    assert ov["counts"]["total"] == 4 and ov["counts"]["by_status"] == {"open": 2, "monitoring": 1, "resolved": 1}
+    out = svc.ask("Give me a summary of all saved issues across the campus, regardless of their status.")
+    assert out["answer"].startswith("4 issues") and len(out["sources"]) == 4
+
+
+def test_open_issues_grouped_with_total(seeded):
+    svc, _ = seeded
+    q = "List all currently open issues across every location, group them by location, and give me the total count."
+    ov = svc._overview(q)
+    assert ov["counts"]["total"] == 3 and "resolved" not in ov["counts"]["by_status"]  # open = not resolved yet
+    assert set(ov["counts"]["by_place"]) == {"North Entrance", "Hostel B Geysers", "Loading Area"}
+
+
+def test_time_window_filters_issues(seeded):
+    svc, _ = seeded
+    recent = svc._overview("What issues were reported in the last 5 hours?")
+    assert recent["filters_text"] == "in the last 5 hours"
+    assert {i["title"] for i in recent["issues"]} == {"Fog at the loading area"}  # its report is 4 h old in the scenario
+    assert svc._overview("What issues were reported in the last 48 hours?")["counts"]["total"] == 4
+
+
+def test_status_and_place_together(seeded):
+    svc, _ = seeded
+    ov = svc._overview("Which issues are resolved at North Entrance?")
+    assert ov["counts"]["total"] == 0
+    out = svc.ask("Which issues are resolved at North Entrance?")
+    assert out["answer"].startswith("No issues match") and "Ice on North Entrance steps is open" in out["answer"]
+
+
+@pytest.mark.parametrize("q", ["Who won the cricket match yesterday?", "Did anyone fix the swimming pool chlorine?",
+                               "What is the weather today?"])
+def test_no_campus_list_for_unrelated_questions(seeded, q):
+    svc, _ = seeded
+    assert svc._overview(q) is None
