@@ -1,4 +1,5 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 
 from wsh.models import Conflict, NotFound, ValidationError
 from wsh.service import NOT_FOUND_ANSWER
@@ -301,3 +302,44 @@ def test_status_and_place_together(seeded):
 def test_no_campus_list_for_unrelated_questions(seeded, q):
     svc, _ = seeded
     assert svc._overview(q) is None
+
+
+# ---------- issue #3 follow-up: questions about a calendar date ----------
+@pytest.mark.parametrize("q", [
+    "Were any issues reported on December 18, 2026? Give the total and details.",
+    "List all reports saved on 18 December 2026.",
+    "what was reported on 18 dec",
+    "issues reported on 18th December?",
+    "What was reported on 18/12?",
+    "anything reported on 18-12-2026",
+])
+def test_calendar_dates_in_any_format(q):
+    from wsh.service import _time_window
+
+    now = datetime(2026, 12, 19, 14, 0, tzinfo=timezone.utc)
+    start, end, text = _time_window(q.lower(), now)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    assert start == datetime(2026, 12, 18, tzinfo=ist) and end == datetime(2026, 12, 19, tzinfo=ist)
+    assert text == "on 18 Dec 2026"
+
+
+def test_a_date_without_a_year_never_points_to_the_future():
+    from wsh.service import _time_window
+
+    start, _, _ = _time_window("what happened on 25 dec", datetime(2027, 1, 3, tzinfo=timezone.utc))
+    assert start.year == 2026
+
+
+def test_dated_question_lists_exactly_that_days_issues(seeded):
+    svc, _ = seeded
+    from wsh.service import _parse_time
+
+    day = (datetime.now(timezone.utc) - timedelta(hours=30)).astimezone(timezone(timedelta(hours=5, minutes=30)))
+    q = f"Were any issues reported on {day.day} {day:%B} {day.year}? Give the total and details."
+    ov = svc._overview(q)
+    start, end = ov["window"]
+    for item in ov["issues"]:
+        assert item["reports_in_window"] and all(start <= _parse_time(r["when"]) < end for r in item["reports_in_window"])
+    out = svc.ask(q)
+    assert out["grounded"] and all(start <= _parse_time(s["created_at"]) < end for s in out["sources"])
+    assert out["answer"].startswith(f"{ov['counts']['total']} issue")  # the total and the list agree

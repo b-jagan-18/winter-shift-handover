@@ -39,24 +39,68 @@ ALL_RE = re.compile(r"\b(all|every|everything|total|count|how many|number of|lis
                     r"across|whole|entire|saved|sab|saare|kitne)\b", re.I)
 
 
-def _time_window(q: str, now: datetime) -> tuple[datetime | None, str]:
-    """'in the last 12 hours' / 'today' / 'yesterday' / 'last night' / 'this week' -> (since, description)."""
-    ist = timezone(timedelta(hours=5, minutes=30))
-    midnight = now.astimezone(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+_MONTHS = {m: n for n, names in enumerate([("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"),
+                                            ("may",), ("jun", "june"), ("jul", "july"), ("aug", "august"),
+                                            ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
+                                            ("dec", "december")], start=1) for m in names}
+_MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _calendar_day(q: str, now: datetime) -> tuple[datetime, str] | None:
+    """'December 18, 2026' / '18 Dec' / '18th december' / '18/12' / '18-12-2026' / 'on the 18th' -> (IST midnight, label)."""
+    today = now.astimezone(_IST)
+    day = month = year = None
+    m = (re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\b\.?(?:,?\s+(\d{{4}}))?", q)
+         or re.search(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s+(\d{{4}}))?", q))
+    if m:
+        a, b, y = m.groups()
+        day, month = (int(a), _MONTHS[b]) if a.isdigit() else (int(b), _MONTHS[a])
+        year = int(y) if y else None
+    else:
+        m = re.search(r"\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b", q)  # day/month, as written in India
+        if m and not re.search(r"\d\s*(?:am|pm)\b", q[m.end():m.end() + 4]):
+            day, month = int(m.group(1)), int(m.group(2))
+            year = int(m.group(3)) if m.group(3) else None
+            if year is not None and year < 100:
+                year += 2000
+        else:
+            m = re.search(r"\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b", q)
+            if m:
+                day, month = int(m.group(1)), today.month
+    if day is None:
+        return None
+    try:
+        start = datetime(year or today.year, month, day, tzinfo=_IST)
+    except ValueError:
+        return None
+    if year is None and start > today:
+        start = start.replace(year=start.year - 1)  # "18 Dec" asked in January means last December
+    return start, f"on {start.day} {start:%b} {start.year}"
+
+
+def _time_window(q: str, now: datetime) -> tuple[datetime | None, datetime | None, str]:
+    """A question's time filter -> (from, until, description). until=None means up to now.
+    Handles calendar dates, 'today', 'yesterday', 'last night', 'last N hours/days', 'this week'."""
+    midnight = now.astimezone(_IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    day = _calendar_day(q, now)
+    if day:
+        return day[0], day[0] + timedelta(days=1), day[1]
     m = re.search(r"\b(?:last|past|previous)\s+(\d{1,3})\s*(hours?|hrs?|h|days?|d|minutes?|mins?)\b", q)
     if m:
         n, unit = int(m.group(1)), m.group(2)
         delta = timedelta(days=n) if unit.startswith("d") else timedelta(minutes=n) if unit.startswith("m") else timedelta(hours=n)
-        return now - delta, f"in the last {n} {unit}"
+        return now - delta, None, f"in the last {n} {unit}"
     if re.search(r"\b(today|aaj)\b", q):
-        return midnight, "today"
-    if re.search(r"\b(yesterday|kal)\b", q):
-        return midnight - timedelta(days=1), "since yesterday"
+        return midnight, None, f"today ({midnight.day} {midnight:%b} {midnight.year})"
     if re.search(r"\b(last night|tonight|kal raat|overnight)\b", q):
-        return midnight - timedelta(hours=6), "since 6 PM yesterday"
+        return midnight - timedelta(hours=6), None, "since 6 PM yesterday"
+    if re.search(r"\b(yesterday|kal)\b", q):
+        y = midnight - timedelta(days=1)
+        return y, midnight, f"yesterday ({y.day} {y:%b} {y.year})"
     if re.search(r"\b(this week|past week|last week)\b", q):
-        return now - timedelta(days=7), "in the last 7 days"
-    return None, ""
+        return now - timedelta(days=7), None, "in the last 7 days"
+    return None, None, ""
 
 
 # Words that make a time question about the site's work.
@@ -71,6 +115,9 @@ TOPIC_WORDS = [
     ("low_visibility", r"\b(fog\w*|see|visib\w*|deliver\w*|vans?|trucks?)\b"),
     ("supplies", r"\b(running low|run out|stock|left|enough|salt|sand|supply|supplies|namak)\b"),
 ]
+
+
+_FAR_FUTURE = datetime(9999, 1, 1, tzinfo=timezone.utc)
 
 
 def _parse_time(iso: str) -> datetime:
@@ -381,6 +428,10 @@ class HandoverService:
         question = _clean_text(question, "question")
         records = self._retrieve(question)
         overview = self._overview(question)
+        if overview is not None and overview.get("window"):
+            # A dated question: only reports inside that window, so the answer can't mix days.
+            start, end = overview["window"]
+            records = [r for r in records if start <= _parse_time(r["created_at"]) < end]
         if overview is not None:
             # Whole-campus question: the AI gets the complete filtered list, and each listed issue's
             # latest report so it can cite it.
@@ -428,7 +479,7 @@ class HandoverService:
         exact counts, so the answer is never based on a sample. None for other questions."""
         q = question.lower()
         statuses = {s for s, pat in STATUS_FILTERS if re.search(pat, q)}
-        since, since_text = _time_window(q, datetime.now(timezone.utc))
+        since, until, since_text = _time_window(q, datetime.now(timezone.utc))
         # Only for asks about issues as a set: a status, a list or count, or a time window about the
         # site's work. "Who won yesterday?" or "did anyone fix the pool?" are not.
         timed = bool(since) and bool(WORK_RE.search(q) or GENERAL_RE.search(q))
@@ -447,15 +498,18 @@ class HandoverService:
             updates = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at)
             if not updates:
                 continue
-            if since and not any(_parse_time(u.created_at) >= since for u in updates):
+            in_window = [u for u in updates if not since or since <= _parse_time(u.created_at) < (until or _FAR_FUTURE)]
+            if not in_window:
                 continue
-            latest = updates[-1]
+            latest = in_window[-1]  # cite the latest report inside the asked-for window
             name = self.locations.name_of(issue.location_id)
             issues.append({
                 "title": issue.title, "place": name, "status": issue.status, "category": issue.category,
                 "times_reported": issue.report_count, "first_reported": updates[0].created_at,
                 "last_update": latest.created_at, "last_action": issue.last_action, "last_concern": issue.last_concern,
                 "latest_update_id": latest.update_id,
+                "reports_in_window": [{"when": u.created_at, "observation": u.observation, "action_taken": u.action_taken,
+                                       "status_after": u.status_after, "by": u.author} for u in in_window] if since else [],
                 "_record": {**latest.to_dict(), "location_name": name, "issue_status": issue.status, "issue_title": issue.title},
             })
         issues.sort(key=lambda i: (i["place"], i["last_update"]))
@@ -472,7 +526,8 @@ class HandoverService:
         if place:
             filters.append("place: " + self.locations.name_of(place))
         return {"issues": issues, "counts": {"total": len(issues), "by_status": by_status, "by_place": by_place},
-                "filters_text": ", ".join(filters) or "all issues, any status"}
+                "filters_text": ", ".join(filters) or "all issues, any status",
+                "window": (since, until or _FAR_FUTURE) if since else None}
 
     def _retrieve(self, question: str, k: int = 12) -> list[dict]:
         """Find the saved reports that can answer a question.

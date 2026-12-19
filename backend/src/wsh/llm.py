@@ -204,8 +204,8 @@ def _times(n: int) -> str:
     return {1: "once", 2: "twice"}.get(n, f"{n} times")
 
 
-def ist(iso: str) -> str:
-    """'2026-12-18T02:30:22+00:00' -> '18 Dec, 8:00 AM IST'."""
+def ist(iso: str, year: bool = False) -> str:
+    """'2026-12-18T02:30:22+00:00' -> '18 Dec, 8:00 AM IST' ('18 Dec 2026, 8:00 AM IST' with year=True)."""
     from datetime import datetime, timedelta, timezone
 
     try:
@@ -215,7 +215,8 @@ def ist(iso: str) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     dt = dt.astimezone(timezone(timedelta(hours=5, minutes=30)))
-    return f"{dt.day} {dt:%b}, {dt.hour % 12 or 12}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'} IST"
+    y = f" {dt.year}" if year else ""
+    return f"{dt.day} {dt:%b}{y}, {dt.hour % 12 or 12}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'} IST"
 
 
 EXTRACT_PROMPT = """You turn a winter campus-maintenance worker's shift report into a draft record.
@@ -272,7 +273,10 @@ Never write update_id values inside the answer text; they go only in cites.
 If issue_overview is given, it is the COMPLETE list of issues matching the question's filters (shown in
 filters_text), with exact counts. Use it for any list, total or grouping: state the total from counts,
 group by place when asked, include each issue's status and last action, and cite every listed issue's
-latest_update_id. If it is empty, say no issues match those filters."""
+latest_update_id. If it is empty, say no issues match those filters.
+counts.total is the true number of matching issues: your first sentence must agree with it, and never say
+"no issues" when it is above 0. For a dated question, describe what happened in that window
+(reports_in_window); records outside it are not part of the answer."""
 
 
 def _parse_json(text: str) -> dict:
@@ -447,19 +451,21 @@ class BedrockLLM:
     def answer(self, question: str, records: list[dict], overview: dict | None = None) -> dict:
         try:
             slim = [{"update_id": r["update_id"], "place": r.get("location_name"), "issue": r.get("issue_title"),
-                     "issue_status_now": r.get("issue_status"), "when": ist(r["created_at"]),
+                     "issue_status_now": r.get("issue_status"), "when": ist(r["created_at"], year=True),
                      "observation": r.get("observation"), "action_taken": r.get("action_taken"),
                      "concern": r.get("remaining_concern"), "status_after": r.get("status_after"),
                      "by": r.get("author")} for r in sorted(records, key=lambda r: r["created_at"])]
             from datetime import datetime, timezone
 
-            now = ist(datetime.now(timezone.utc).isoformat())
+            now = ist(datetime.now(timezone.utc).isoformat(), year=True)
             payload = {"question": question, "now": now, "records": slim}
             if overview is not None:
                 payload["issue_overview"] = {
                     "filters_text": overview["filters_text"], "counts": overview["counts"],
-                    "issues": [{**{k: v for k, v in i.items() if k not in ("first_reported", "last_update")},
-                                "first_reported": ist(i["first_reported"]), "last_update": ist(i["last_update"])}
+                    "issues": [{**{k: v for k, v in i.items() if k not in ("first_reported", "last_update", "reports_in_window")},
+                                "first_reported": ist(i["first_reported"], year=True), "last_update": ist(i["last_update"], year=True),
+                                **({"reports_in_window": [{**r, "when": ist(r["when"], year=True)} for r in i["reports_in_window"]]}
+                                   if i.get("reports_in_window") else {})}
                                for i in overview["issues"]]}
             out, engine = self._call(ANSWER_PROMPT, json.dumps(payload, ensure_ascii=False))
             return {**out, "engine": engine}
