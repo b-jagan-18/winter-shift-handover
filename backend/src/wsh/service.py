@@ -20,6 +20,34 @@ STOPWORDS = set(
     "issue issues reported report before".split()
 )
 NOT_FOUND_ANSWER = "I don't have a saved report about that."
+# Questions about the whole site rather than one place or problem.
+GENERAL_RE = re.compile(
+    r"\b(open|still|status|summar\w*|overview|urgent\w*|priorit\w*|first|danger\w*|safe\w*|unsafe|risk\w*|"
+    r"hazard\w*|anything|everything|all|problems?|issues?|pending|outstanding|attention|worry|concern\w*|"
+    r"going on|campus|site|handover|koi|kya|sab|kuch|dikkat|pareshani)\b", re.I)
+# Questions about a recent time window.
+RECENT_RE = re.compile(r"\b(last night|tonight|today|this morning|morning|night|evening|yesterday|recent\w*|latest|"
+                       r"new|shift|crew|happened|abhi|aaj|kal raat|raat)\b", re.I)
+# Words that make a time question about the site's work.
+WORK_RE = re.compile(r"\b(happen\w*|crew|shift|new|latest|update\w*|done|did|report\w*|change\w*|fixed|"
+                     r"treated|kiya|hua)\b", re.I)
+# Everyday words for each issue type that the report-reading rules don't cover.
+TOPIC_WORDS = [
+    ("slippery_surface", r"\b(slip\w*|fall\w*|walk\w*|path\w*|snow|frozen)\b"),
+    ("heating", r"\b(hot water|warm|garam|paani|shower|bath\w*)\b"),
+    ("plumbing", r"\b(water|pipe\w*|tap\w*|leak\w*|drain\w*)\b"),
+    ("lighting", r"\b(light\w*|dark\w*|bulb\w*|see at night)\b"),
+    ("low_visibility", r"\b(fog\w*|see|visib\w*|deliver\w*|vans?|trucks?)\b"),
+    ("supplies", r"\b(running low|run out|stock|left|enough|salt|sand|supply|supplies|namak)\b"),
+]
+
+
+def _parse_time(iso: str) -> datetime:
+    try:
+        t = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return datetime.fromtimestamp(0, timezone.utc)
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 def _clean_text(text, field="text") -> str:
@@ -326,37 +354,69 @@ class HandoverService:
         out = self.llm.answer(question, records)
         by_id = {r["update_id"]: r for r in records}
         cites = [c for c in out.get("cites", []) if c in by_id]
-        answer = (out.get("answer") or "").strip()
+        answer = re.sub(r"\s*\(?\bupd_[0-9a-f]+\b\)?", "", (out.get("answer") or "")).strip()
         if not answer or not cites:
             return {"answer": NOT_FOUND_ANSWER, "sources": [], "grounded": False}
         return {"answer": answer, "sources": [by_id[c] for c in cites], "grounded": True,
                 "engine": out.get("engine", "rules")}
 
-    def _retrieve(self, question: str, k: int = 8) -> list[dict]:
-        words = {w for w in re.findall(r"[a-z]+", question.lower()) if w not in STOPWORDS and len(w) > 2}
+    def _retrieve(self, question: str, k: int = 12) -> list[dict]:
+        """Find the saved reports that can answer a question.
+
+        Specific questions match on place, issue type and words. General questions ("what's still
+        open?", "anything urgent?", "kya koi problem hai?") get every unresolved issue's latest reports,
+        and time questions ("what happened last night?") get the most recent reports. Off-topic
+        questions match nothing, so the agent says it doesn't know."""
+        from .llm import CATEGORY_WORDS
+        from .locations import canon
+
+        q = question.lower()
+        words = {w for w in canon(q).split() if w not in STOPWORDS and len(w) > 2}
         where = self.locations.resolve(question)
         place_ids = {c["location_id"] for c in where.candidates}
-        wants_open = bool(re.search(r"\b(open|still|unresolved|pending|attention)\b", question, re.I))
+        cats = {c for c, pat in CATEGORY_WORDS if re.search(pat, q, re.I)}
+        cats |= {c for c, pat in TOPIC_WORDS if re.search(pat, q, re.I)}
+        wants_open = bool(re.search(r"\b(open|still|unresolved|pending|attention|outstanding|left)\b", q))
+        general = bool(GENERAL_RE.search(q))
+        # A time word alone ("who won yesterday?") is not a campus question.
+        recent = bool(RECENT_RE.search(q)) and bool(general or cats or place_ids or WORK_RE.search(q))
+        now = datetime.now(timezone.utc)
+
         scored = []
         for issue in self.store.list_issues():
             if wants_open and issue.status == "resolved":
                 continue
             loc = self.locations.get(issue.location_id)
-            loc_words = set(re.findall(r"[a-z]+", " ".join([loc.name, *loc.aliases]).lower())) if loc else set()
-            for u in self.store.list_updates(issue.issue_id):
-                text_words = set(re.findall(r"[a-z]+", f"{u.observation} {u.action_taken} {u.remaining_concern} "
-                                                     f"{issue.title} {issue.category}".lower()))
+            loc_words = set(canon(" ".join([loc.name, *loc.aliases])).split()) if loc else set()
+            updates = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at, reverse=True)
+            for rank, u in enumerate(updates):
+                text_words = set(canon(f"{u.observation} {u.action_taken} {u.remaining_concern} "
+                                       f"{issue.title} {issue.category}").split())
                 score = len(words & text_words) + 2 * len(words & loc_words)
                 if issue.location_id in place_ids:
                     score += 5
+                if issue.category in cats:
+                    score += 4
+                if general and issue.status != "resolved" and rank < 2:
+                    score += 3  # the latest reports of every unresolved issue
+                if recent:
+                    age_h = (now - _parse_time(u.created_at)).total_seconds() / 3600
+                    if age_h <= 24:
+                        score += 3 if age_h <= 14 else 1
                 if score > 0:
-                    scored.append((score, u.created_at, {
+                    scored.append((score, u.created_at, issue.issue_id, {
                         **u.to_dict(), "location_name": self.locations.name_of(issue.location_id),
                         "issue_status": issue.status, "issue_title": issue.title,
                     }))
         scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
-        return [s[2] for s in scored[:k]]
-
+        out, per_issue = [], {}
+        for _, _, issue_id, rec in scored:  # at most 3 reports per issue, so one issue can't crowd out the rest
+            if per_issue.get(issue_id, 0) < 3:
+                per_issue[issue_id] = per_issue.get(issue_id, 0) + 1
+                out.append(rec)
+            if len(out) == k:
+                break
+        return out
 
 class RuleBasedSummary:
     @staticmethod

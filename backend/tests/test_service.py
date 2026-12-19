@@ -217,3 +217,39 @@ def test_new_issue_title_has_no_trailing_full_stop(svc):
     out = svc.confirm_update({"request_id": "t-1", "location_id": "mess-ramp", "category": "slippery_surface",
                               "observation": "Heavy ice on the mess ramp.", "status": "open", "author": "Ravi"})
     assert out["issue"]["title"] == "Heavy ice on the mess ramp"
+
+
+@pytest.mark.parametrize("question", [
+    "What is still open?", "Which issues are urgent?", "Anything dangerous right now?",
+    "kya koi problem hai?", "What happened last night?", "What did the night crew do?",
+    "Give me a summary", "Anything I should know before my shift?",
+])
+def test_general_questions_find_the_open_issues(seeded, svc, question):
+    """Tester report: general questions got "I don't have a saved report"; only exact places worked."""
+    titles = {r["issue_title"] for r in svc._retrieve(question)}
+    assert "Ice on North Entrance steps" in titles and "Hostel B geysers not heating" in titles
+    assert svc.ask(question)["grounded"] is True
+
+
+@pytest.mark.parametrize("question", ["Who won the cricket match yesterday?", "What's the weather in Delhi?", "What is 2+2?"])
+def test_off_topic_questions_still_get_no_answer(seeded, svc, question):
+    assert svc._retrieve(question) == []
+    assert svc.ask(question)["grounded"] is False
+
+
+def test_topic_words_find_the_right_issue(seeded, svc):
+    assert {r["issue_title"] for r in svc._retrieve("Any problems with hot water?")} >= {"Hostel B geysers not heating"}
+    assert "Fog at the loading area" in {r["issue_title"] for r in svc._retrieve("Can the delivery vans come in safely?")}
+
+
+def test_update_ids_never_show_in_the_answer_text(seeded, svc):
+    rec = svc._retrieve("What is still open?")[0]
+
+    class Chatty:
+        name = "x"
+
+        def answer(self, q, records):
+            return {"answer": f"North Entrance is icy ({rec['update_id']}).", "cites": [rec["update_id"]]}
+
+    svc.llm = Chatty()
+    assert svc.ask("What is still open?")["answer"] == "North Entrance is icy."
