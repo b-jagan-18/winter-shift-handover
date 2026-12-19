@@ -235,8 +235,9 @@ Return ONLY a JSON object with these keys:
   other = anything that fits none of these (a jammed door, a broken lock, boxes blocking a path).
   Pick by the danger to people first: a wet, slippery floor is slippery_surface even if a leak caused it
 - also_mentions: list of other categories from that list mentioned in the report (may be empty)
-- title: a short issue title, 3-7 words, naming the problem and the place (e.g. "Flickering lights on Main
-  Walkway", "Ice on North Entrance steps"); no full stop
+- title: a short issue title, 3-8 words of natural English naming the problem and the place, keeping
+  small words like "the" and "by" (e.g. "Flickering lights on Main Walkway", "Black ice by the mess back
+  gate"); no full stop
 - observation: what the worker saw, one short sentence, without the action
 - action_taken: what the crew did, short, without the time (e.g. "Salted the steps, put up a sign"). Checking, inspecting,
   and reporting or calling someone all count ("Checked the geysers", "Reported to electrical").
@@ -258,7 +259,8 @@ The worker will review and correct your draft before anything is saved."""
 
 HANDOVER_PROMPT = """You brief the incoming winter maintenance crew at the start of their shift.
 From the records given, write 2-3 plain sentences: how many issues still need attention, using
-need_attention exactly (e.g. "3 issues need attention: 2 open, 1 being monitored"), which one to
+need_attention exactly (e.g. "3 issues need attention: 2 open, 1 being monitored"; leave out a part that
+is 0, e.g. "4 issues need attention, all open"), which one to
 handle first and why (repeats and safety first), and the last action taken on it. Say each fact once.
 Use IST times as given. Mention only facts present in the records. Return ONLY JSON:
 {"summary": "...", "cites": ["upd_..."]} where cites are the update_id values you relied on."""
