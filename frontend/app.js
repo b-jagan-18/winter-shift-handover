@@ -307,8 +307,19 @@ function fillSelect(sel, items, value) {
   if (value !== undefined) sel.value = value;
 }
 
+// A draft belongs to the text it was made from. If the report text changes afterwards (typing, an
+// example button or the mic), the old draft is cleared so an outdated record can't be saved.
+function dropStaleDraft() {
+  if (!draft || $("#report-text").value.trim() === draft.source_text.trim()) return;
+  draft = null;
+  $("#review").hidden = true;
+  $("#mic-status").textContent = "Report changed: tap Draft record again to check the new version.";
+}
+$("#report-text").addEventListener("input", dropStaleDraft);
+
 $$("[data-example]").forEach((b) => b.addEventListener("click", () => {
   $("#report-text").value = b.dataset.example;
+  dropStaleDraft();
   $("#report-text").focus();
 }));
 
@@ -324,6 +335,7 @@ $("#draft").addEventListener("click", (e) => busy(e.currentTarget, async () => {
 }));
 
 function renderDraft() {
+  if ($("#mic-status").textContent.startsWith("Report changed")) $("#mic-status").textContent = "";
   const ex = draft.extraction, loc = draft.location;
   const ai = !ex.fallback && engineName(ex.engine || (draft.llm === "bedrock" ? "bedrock" : ""));
   $("#engine").textContent = ai ? `AI draft · ${ai}` : "Draft by rules";
@@ -416,6 +428,10 @@ $("#discard").addEventListener("click", () => { $("#review").hidden = true; draf
 
 $("#review").addEventListener("submit", (e) => {
   e.preventDefault();
+  const now = $("#report-text").value.trim();
+  if (!draft || (now && now !== draft.source_text.trim())) { // last line of defence against an outdated draft
+    dropStaleDraft(); toast("The report changed. Tap Draft record again.", true); return;
+  }
   if (!$("#f-location").value) { toast("Choose a location.", true); $("#f-location").focus(); return; }
   if (!$("#f-observation").value.trim()) { toast("Say what you saw.", true); $("#f-observation").focus(); return; }
   const btn = e.submitter || $("#review button[type=submit]");
@@ -468,6 +484,7 @@ $("#review").addEventListener("submit", (e) => {
     let text = "";
     for (const r of ev.results) text += r[0].transcript;
     box.value = (base + text.trim()).slice(0, 2000);
+    dropStaleDraft();
   };
   rec.onerror = (ev) => {
     stop();

@@ -366,3 +366,24 @@ def test_hostel_b_alone_means_the_geysers():
     from wsh.api import load_locations
 
     assert load_locations().resolve("hostel b mein garam paani nahi aa raha").location_id == "hostel-b-geysers"
+
+
+# ---------- bug report: "low visibility" treated as low supplies ----------
+@pytest.mark.parametrize("text, low", [
+    ("Low visibility due to fog at Mess Ramp", False), ("Visibility is very low near the gate", False),
+    ("Salt supplies are low", True), ("salt is running out", True), ("running out of grit", True),
+    ("namak khatam ho gaya", True), ("We are low on sand", True), ("Only 2 bags left, salt almost finished", True),
+    ("Temperature is low tonight", False), ("Light is out at the gate", False),
+])
+def test_low_supplies_needs_a_supply_word(text, low):
+    from wsh.service import LOW_SUPPLY_RE
+
+    assert bool(LOW_SUPPLY_RE.search(text)) is low
+
+
+def test_fog_report_gets_a_visibility_check_not_a_supplies_check(svc):
+    svc.confirm_update({"request_id": "fog-1", "location_id": "mess-ramp", "category": "low_visibility",
+                        "observation": "Low visibility due to fog at Mess Ramp", "status": "open", "author": "Test"})
+    checks = [c["check"] for c in svc.handover(hours=12)["suggested_checks"]]
+    assert not any("Supplies" in c for c in checks)
+    assert any("visibility" in c.lower() for c in checks) and not any("deliveries" in c for c in checks)

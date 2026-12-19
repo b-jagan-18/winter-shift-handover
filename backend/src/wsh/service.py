@@ -119,6 +119,14 @@ TOPIC_WORDS = [
 
 _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=timezone.utc)
 
+# "Salt is low", "running out of grit", "namak khatam": a supply word near a running-low word.
+# Plain "low" is not enough ("low visibility" is about fog, not supplies).
+_SUPPLY = r"(?:salt|sand|grit|supplies|supply|stock|fuel|blankets?|namak|ret|cleaner|bags?|chemicals?)"
+_LOWWORD = r"(?:low|running low|running out|run out|out|almost (?:empty|finished|gone|out)|khatam|finished|short)"
+LOW_SUPPLY_RE = re.compile(
+    rf"\b{_SUPPLY}\b[^.;!?]{{0,40}}?\b{_LOWWORD}\b|\b(?:low on|running out of|run out of|out of|short of)\s+(?:\w+\s+){{0,2}}?{_SUPPLY}\b",
+    re.I)
+
 
 def _short_title(title, observation: str, limit: int = 60) -> str:
     """The AI's short title if it gave one, else the observation, cut at a word boundary (no mid-word cuts)."""
@@ -423,13 +431,15 @@ class HandoverService:
             msg = ("Treated before but reported slippery again: recheck early and consider sand or a sign."
                    if treated_then_back else "Recheck the surface at the start of the shift.")
             out.append({"issue_id": issue.issue_id, "check": msg})
-        if any(re.search(r"\b(low|running out|out of)\b", (u.remaining_concern or "") + " " + u.observation, re.I)
-               for u in ups[-2:]):
+        if issue.category == "supplies" or any(LOW_SUPPLY_RE.search((u.remaining_concern or "") + " " + u.observation)
+                                                for u in ups[-2:]):
             out.append({"issue_id": issue.issue_id, "check": "Supplies were reported low: confirm stock or reorder."})
         if issue.category in ("heating", "plumbing"):
             out.append({"issue_id": issue.issue_id, "check": "Confirm whether the technician has visited."})
         if issue.category == "low_visibility":
-            out.append({"issue_id": issue.issue_id, "check": "Check lights and cones before the first deliveries."})
+            msg = ("Check lights and cones before the first deliveries." if issue.location_id == "loading-area"
+                   else "Check visibility at the start of the shift; keep cones and lights where people and vehicles move.")
+            out.append({"issue_id": issue.issue_id, "check": msg})
         return out
 
     # ---------- questions ----------
