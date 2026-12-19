@@ -40,6 +40,7 @@ TIME_RE = re.compile(rf"\b({_CLOCK})\b|(?<=\bat )(\d{{1,2}})\b(?!\s*(?:%|bags?|p
 TIME_PHRASE_RE = re.compile(rf"\s+(?:at|around|by|about)\s+(?:{_CLOCK}|\d{{1,2}}\b)|\s+\d{{1,2}}(?:[:.]\d{{2}})?\s*baje\b", re.I)
 STILL_OPEN_RE = re.compile(r"\b(again|still|remains?|keeps?|not (?:fixed|working)|low|running out|out of|abhi bhi|ab bhi|phir se|fir se|khatam|khatm)\b", re.I)
 RESOLVED_RE = re.compile(r"\b(resolved|all clear|now dry|back to normal|working now|no longer|fixed now|nothing to report|all quiet)\b", re.I)
+CONDITION_GONE_RE = re.compile(r"\b(dry|all clear|melted|lifted|no (?:more )?(?:ice|fog|frost)|gone|nothing to report)\b", re.I)
 CONTRAST_RE = re.compile(r"\b(?:but|however|though)\b\s*(.+?)(?=[.;!?]|$)", re.I)
 CONCERN_WORDS_RE = re.compile(r"\b(still|low|running out|out of|again|not working|complain\w*|danger\w*|risk\w*|need\w*|khatam|khatm)\b", re.I)
 STILL_PHRASE_RE = re.compile(r"\b(?:still|no longer|abhi bhi|ab bhi)\b[^.;,!?]*", re.I)
@@ -241,7 +242,8 @@ Return ONLY a JSON object with these keys:
 - observation: what the worker saw, one short sentence, without the action
 - action_taken: what the crew did, short, without the time (e.g. "Salted the steps, put up a sign"). Checking, inspecting,
   and reporting or calling someone all count ("Checked the geysers", "Reported to electrical").
-  "" only if the crew did nothing
+  "" only if the crew did nothing. Only what the reporting crew did this time: work done earlier by
+  someone else ("after the electrician left") is not their action
 - action_time: the time of that action exactly as written (e.g. "6:30", "9 pm"); "" if none is given
 - remaining_concern: what the report says is still wrong or still needed after the action (e.g. "Still
   slippery; salt running low"). Don't just repeat the original problem; "" if the report gives nothing
@@ -471,6 +473,11 @@ class BedrockLLM:
                 out["category"] = "other"
             if out.get("suggested_status") not in ("open", "monitoring", "resolved"):
                 out["suggested_status"] = "open"
+            # Ice or fog the crew has just treated can come back: keep watching it, unless the report says
+            # the condition itself is gone ("dry now", "all clear", "fog lifted").
+            if (out["suggested_status"] == "resolved" and out.get("category") in ("slippery_surface", "low_visibility")
+                    and (out.get("action_taken") or "").strip() and not CONDITION_GONE_RE.search(text)):
+                out["suggested_status"] = "monitoring"
             return out
         except Exception as e:  # models down, throttled, bad JSON: keep working
             log.warning("AI extract failed; using rule-based fallback (%s)", e)

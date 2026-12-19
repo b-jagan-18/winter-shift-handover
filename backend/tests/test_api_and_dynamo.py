@@ -286,3 +286,14 @@ def test_repeated_requests_reuse_the_ai_answer():
     assert first == second and len(calls) == 1  # one AI call for the same report
     second["category"] = "changed"
     assert llm.extract_report("Mess ramp icy")["category"] == "slippery_surface"  # callers get a copy
+
+
+def test_just_treated_ice_is_kept_under_watch():
+    backup = _fake_backup({"category": "slippery_surface", "observation": "South entrance ice", "action_taken": "Cleared and sanded",
+                           "action_time": "8", "remaining_concern": "", "suggested_status": "resolved"}, [])
+    llm = BedrockLLM(model_id="x", client=_Refused(), backup=backup)
+    assert llm.extract_report("South entrance ice cleared with shovel at 8, sanded, looks fine now")["suggested_status"] == "monitoring"
+    backup2 = _fake_backup({"category": "slippery_surface", "observation": "Walkway", "action_taken": "Sanded",
+                            "action_time": "", "remaining_concern": "", "suggested_status": "resolved"}, [])
+    llm2 = BedrockLLM(model_id="x", client=_Refused(), backup=backup2)
+    assert llm2.extract_report("Main walkway sanded earlier, dry now, all clear")["suggested_status"] == "resolved"
