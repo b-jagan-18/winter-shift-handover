@@ -647,24 +647,15 @@ class HandoverService:
                 hi += 1
             thing = " ".join(toks[lo:hi])
             text = f"There's no saved report about the {thing}, so I can't say anything about it."
-            # A landmark in a known place's other names: that place is nearby.
+            # A landmark in a known place's other names ("entrance by the library"): point to that place by
+            # name only. Its issues are about something else, so they are not given as an answer.
             near = [loc for loc in self.locations.locations if any(t in canon(a).split() for a in loc.aliases)]
-            if len(near) != 1:
-                return {"answer": text + " If there's a problem there, report it so the next crew knows.",
-                        "sources": [], "grounded": False}
-            loc = near[0]
-            here = [i for i in self.store.list_issues() if i.location_id == loc.location_id]
-            sources = []
-            for issue in here:
-                ups = sorted(self.store.list_updates(issue.issue_id), key=lambda u: u.created_at)
-                if ups:
-                    sources.append({**ups[-1].to_dict(), "location_name": loc.name,
-                                    "issue_status": issue.status, "issue_title": issue.title})
-            if here:
-                text += (f" Nearby, at {loc.name}: " + "; ".join(f"{i.title} is {i.status}" for i in here) + ".")
+            if len(near) == 1:
+                alias = next(a for a in near[0].aliases if t in canon(a).split())
+                text += f" ({near[0].name} is also called the {alias}: ask about {near[0].name} for its reports.)"
             else:
-                text += f" Nothing has been reported at {loc.name} nearby either."
-            return {"answer": text, "sources": sources, "grounded": bool(sources), "engine": "rules"}
+                text += " If there's a problem there, report it so the next crew knows."
+            return {"answer": text, "sources": [], "grounded": False}
         return None
 
     def _focus(self, question: str, records: list[dict]) -> list[dict]:

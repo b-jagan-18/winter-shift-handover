@@ -57,7 +57,7 @@ Everything runs on AWS and is defined in a single AWS SAM template:
 - **Fast where it counts:** at the start of a shift the issue list appears in about 0.3 s on the live app and the AI summary fills in after, instead of the page waiting about 3 s. A handover reads the database 4 times instead of 9, and a refresh with unchanged data reuses the AI summary. Every request logs its database and AI time without logging any report text.
 - **Bad networks:** pressing Save twice, or retrying after a dropped connection, never creates duplicates.
 - **Testing:**
-  - 202 automated tests;
+  - 203 automated tests;
   - an 18-case AI evaluation of realistic, messy winter reports, on which Gemini and the rule-based backup both score 18/18;
   - a 12-case duplicate-detection evaluation (same problem or a different one), 12/12 with the AI and with similarity alone;
   - a full live demo run;

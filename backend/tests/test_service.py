@@ -472,8 +472,8 @@ def test_ask_landmark_gives_only_the_nearby_place(seeded):
     for q in ["Is the library open?", "What's open near the library?", "Is there a fire in the library?"]:
         a = svc.ask(q)
         assert "no saved report about the library" in a["answer"], q
-        assert {s["location_name"] for s in a["sources"]} <= {"North Entrance"}, q
-        assert "Hostel B" not in a["answer"] and "Loading" not in a["answer"], q
+        assert a["grounded"] is False and a["sources"] == [], q  # never answers with another subject's reports
+        assert "Ice" not in a["answer"] and "Hostel B" not in a["answer"] and "Loading" not in a["answer"], q
 
 
 def test_ask_known_place_still_answers(seeded):

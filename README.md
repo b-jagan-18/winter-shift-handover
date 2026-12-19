@@ -72,7 +72,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-202 tests cover:
+203 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;

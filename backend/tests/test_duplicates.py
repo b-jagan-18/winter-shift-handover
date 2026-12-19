@@ -74,3 +74,10 @@ def test_ai_failure_keeps_the_similarity_decision(seeded):
     svc.llm.compare_duplicates = lambda report, issues: None
     d = _draft(svc, "Hostel B geysers lukewarm again")
     assert d["duplicate"]["method"] == "similarity" and d["duplicate"]["decision"] in ("likely", "possible")
+
+
+def test_cold_geyser_is_the_same_as_not_heating(seeded):
+    svc, _ = seeded
+    d = svc.draft_report("Geyser in Hostel B is cold.")
+    assert d["duplicate"] and d["duplicate"]["decision"] in ("likely", "possible"), d["duplicate"]
+    assert d["duplicate"]["title"].startswith("Hostel B geysers")

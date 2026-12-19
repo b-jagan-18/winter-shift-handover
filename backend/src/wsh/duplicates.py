@@ -28,7 +28,9 @@ CONDITIONS = [
     ("wet floor", r"\b(wet|puddle\w*|water (?:collect\w*|pool\w*|on the (?:floor|ground))|paani jama|geela)\b"),
     ("leak", r"\b(leak\w*|drip\w*|seep\w*|tapk\w*)\b"),
     ("frozen pipe", r"\b(frozen pipe|pipe\w* (?:is |are )?frozen|burst|no water|water (?:flow )?(?:has )?stopped)\b"),
-    ("no hot water", r"\b(cold water|lukewarm|not heating|no hot water|garam nahi|thanda|not getting hot|heater\w* (?:off|not))\b"),
+    ("no hot water", r"\b(cold water|lukewarm|not heating|no hot water|garam nahi|thanda|not getting hot|heater\w* (?:off|not)|"
+                     r"(?:geysers?|heaters?|boilers?|radiators?|showers?|hot water)(?: \w+){0,5}? (?:is |are |was |were |still |stays? )*"
+                     r"(?:cold|not working|off|dead))\b"),
     ("tripping", r"\b(trip\w*|breaker\w*|spark\w*|shock\w*|burning smell)\b"),
     ("flickering", r"\b(flicker\w*)\b"),
     ("lights out", r"\b((?:flood ?)?(?:lights?|lamps?|lamp posts?|bulbs?)(?: \w+){0,3} (?:out|off|not working|dead|broken|fused)|"
