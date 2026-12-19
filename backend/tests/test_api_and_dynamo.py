@@ -412,3 +412,33 @@ def test_a_used_up_daily_limit_rests_the_model_for_hours():
     minute = urllib.error.HTTPError("u", 429, "rpm", {}, io.BytesIO(b'{"quotaId": "PerMinute"}'))
     minute.detail = '{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}'
     assert _rest_seconds(minute) == 60.0
+
+
+def test_an_empty_answer_is_asked_again_and_the_model_is_not_rested():
+    from wsh.llm import OpenAICompatibleModel
+
+    replies = iter(["", '{"summary": "ok", "cites": []}'])
+    tried = []
+
+    def opener(req, timeout):
+        tried.append(json.loads(req.data)["model"])
+        return json.dumps({"choices": [{"message": {"content": next(replies)}}]}).encode()
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "only-model", key="k", opener=opener)
+    assert m.complete("s", "u") == {"summary": "ok", "cites": []}
+    assert tried == ["only-model", "only-model"] and not m._down and not m.all_resting()
+
+
+def test_one_bad_answer_does_not_pause_the_ai_for_the_next_request():
+    replies = iter(["no json here", "still not json", json.dumps({
+        "category": "slippery_surface", "observation": "Mess ramp icy", "action_taken": "", "action_time": "",
+        "remaining_concern": "", "suggested_status": "open"})])
+    from wsh.llm import OpenAICompatibleModel
+
+    def opener(req, timeout):
+        return json.dumps({"choices": [{"message": {"content": next(replies)}}]}).encode()
+
+    backup = OpenAICompatibleModel("gemini", "https://example.test/v1", "m1", key="k", opener=opener)
+    llm = BedrockLLM(model_id="x", client=_Refused(), backup=backup)
+    assert llm.extract_report("first report")["engine"] == "rules"  # two bad answers: rules this time
+    assert llm.extract_report("Mess ramp icy")["engine"] == "gemini"  # but the AI is tried again at once

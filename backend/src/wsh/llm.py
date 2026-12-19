@@ -341,12 +341,23 @@ class OpenAICompatibleModel:
             if now < self._down.get(model, 0):
                 errors.append(f"{model}: resting")
                 continue
-            try:
-                return self._complete(model, system, user)
-            except Exception as e:  # noqa: BLE001 - busy (503), rate-limited (429), retired (404), timeout
-                self._down[model] = time.monotonic() + _rest_seconds(e)
-                errors.append(f"{model}: {e}")
+            for attempt in (1, 2):
+                try:
+                    return self._complete(model, system, user)
+                except (ValueError, KeyError, TypeError) as e:
+                    # It answered, just not with usable JSON (now and then a reply comes back empty): ask
+                    # once more, and don't put the model to rest, because it isn't down.
+                    if attempt == 2:
+                        errors.append(f"{model}: {e}")
+                except Exception as e:  # noqa: BLE001 - busy (503), rate-limited (429), retired (404), timeout
+                    self._down[model] = time.monotonic() + _rest_seconds(e)
+                    errors.append(f"{model}: {e}")
+                    break
         raise RuntimeError("; ".join(errors))
+
+    def all_resting(self) -> bool:
+        now = time.monotonic()
+        return all(now < self._down.get(m, 0) for m in self.models)
 
     def _complete(self, model: str, system: str, user: str) -> dict:
         import urllib.request
@@ -480,7 +491,9 @@ class BedrockLLM:
             try:
                 return self.backup.complete(system, user), self.backup.name
             except Exception as e:  # noqa: BLE001
-                self._backup_down_until = time.monotonic() + self.backup_cooldown_s
+                # Pause the backup only when every model is genuinely unavailable, not after one bad answer.
+                if getattr(self.backup, "all_resting", lambda: True)():
+                    self._backup_down_until = time.monotonic() + self.backup_cooldown_s
                 errors.append(f"{self.backup.name}: {e}")
         raise RuntimeError("; ".join(errors) or "all AI models cooling down")
 
