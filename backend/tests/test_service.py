@@ -167,7 +167,7 @@ def test_handover_window_splits_recent_and_history(seeded):
 
 def test_empty_handover_does_not_invent(svc):
     h = svc.handover()
-    assert h["unresolved"] == [] and "No open issues" in h["summary"]
+    assert h["unresolved"] == [] and h["summary"].startswith("All clear: there are no open issues")
 
 
 def test_handover_bad_since(svc):

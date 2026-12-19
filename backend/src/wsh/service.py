@@ -5,10 +5,13 @@ set_status(), called with explicit worker input, change any record.
 """
 from __future__ import annotations
 
+import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import duplicates as dup
+from . import metrics
 from .locations import LocationDirectory, canon
 from .memory import InMemoryMemory, PlaceMemory, clean_phrase, extract_place_phrase
 from .models import (
@@ -21,6 +24,9 @@ STOPWORDS = set(
     "issue issues reported report before".split()
 )
 NOT_FOUND_ANSWER = "I don't have a saved report about that."
+ALL_CLEAR_HANDOVER = ("All clear: there are no open issues right now, so nothing needs attention at the start of "
+                      "this shift. If anything has changed, report it so the next crew knows.")
+SUMMARY_TTL_S = 600.0
 # Questions about the whole site rather than one place or problem.
 GENERAL_RE = re.compile(
     r"\b(open|still|status|summar\w*|overview|urgent\w*|priorit\w*|first|danger\w*|safe\w*|unsafe|risk\w*|"
@@ -181,6 +187,9 @@ class HandoverService:
         self.locations = locations
         self.llm = llm
         self.memory = memory or PlaceMemory([InMemoryMemory()])
+        # Handover summaries by data version + time window (see _summary_key). Cleared on every saved
+        # report or status change; entries also expire, and only AI summaries are kept.
+        self._summaries: dict[str, tuple[float, dict]] = {}
 
     # ---------- reporting ----------
     def draft_report(self, text) -> dict:
@@ -340,6 +349,7 @@ class HandoverService:
 
         issue = self._write_with_retry(load, apply)
         self.store.add_update(update)
+        self._data_changed()
         result = {"issue": issue.to_dict(), "update": update.to_dict()}
         learned = self._learn_place(payload.get("place_phrase"), location_id, author)
         if learned:
@@ -405,6 +415,7 @@ class HandoverService:
 
         issue = self._write_with_retry(load, apply)
         self.store.add_update(update)
+        self._data_changed()
         result = {"issue": issue.to_dict(), "update": update.to_dict()}
         if request_id:
             self.store.remember_request(request_id, result)
@@ -481,7 +492,10 @@ class HandoverService:
         if not with_summary:
             return {**sections, "summary": None, "summary_cites": [], "engine": None, "summary_pending": True,
                     "window_start": start.isoformat(timespec="seconds"), "generated_at": now_iso()}
-        written = self.llm.write_handover(sections)
+        if not unresolved:
+            written = {"summary": ALL_CLEAR_HANDOVER, "cites": []}  # nothing open: no AI call needed
+        else:
+            written = self._cached_summary(sections, hours if not since else since)
         cites = [c for c in written.get("cites", []) if c in known_ids]
         summary = written.get("summary", "") if (cites or not unresolved) else ""
         if unresolved and not summary:
@@ -489,6 +503,37 @@ class HandoverService:
         return {**sections, "summary": summary, "summary_cites": cites,
                 "engine": written.get("engine", "rules") if summary == written.get("summary") else "rules",
                 "window_start": start.isoformat(timespec="seconds"), "generated_at": now_iso()}
+
+    @staticmethod
+    def _summary_key(sections: dict, window) -> str:
+        """The data version a summary is based on: every open issue's id, status and last change, the
+        recent and earlier reports it can see, and the time window. Any new report or status change
+        gives a new key, so a stale summary is never shown."""
+        import hashlib
+
+        basis = {
+            "window": str(window),
+            "open": [(i["issue_id"], i["status"], i["updated_at"], i["report_count"]) for i in sections["unresolved"]],
+            "recent": [u["update_id"] for u in sections["recent_changes"]],
+            "history": [u["update_id"] for u in sections["relevant_history"]],
+        }
+        return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
+    def _cached_summary(self, sections: dict, window) -> dict:
+        key = self._summary_key(sections, window)
+        hit = self._summaries.get(key)
+        if hit and time.monotonic() - hit[0] < SUMMARY_TTL_S:
+            metrics.count("summary_cache_hits")
+            return dict(hit[1])
+        written = self.llm.write_handover(sections)
+        if written.get("engine") not in (None, "rules"):  # keep AI summaries only: a fallback is retried next time
+            if len(self._summaries) >= 50:
+                self._summaries.clear()
+            self._summaries[key] = (time.monotonic(), dict(written))
+        return written
+
+    def _data_changed(self) -> None:
+        self._summaries.clear()
 
     @staticmethod
     def _suggested_checks(issue: Issue, ups: list[Update]) -> list[dict]:

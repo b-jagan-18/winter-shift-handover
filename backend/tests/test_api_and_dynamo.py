@@ -345,8 +345,20 @@ def test_recent_only_timeline_read(seeded, svc):
     assert [u.update_id for u in later] == [everything[-1].update_id]
 
 
-def test_dynamo_recent_only_timeline_read(dynamo_store):
+@mock_aws
+def test_dynamo_recent_only_timeline_read():
     from wsh.models import Issue, Update
+
+    ddb = boto3.resource("dynamodb", region_name="ap-south-1")
+    ddb.create_table(
+        TableName="wsh2", BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "GSI1PK", "GSI1SK")],
+        GlobalSecondaryIndexes=[{"IndexName": "GSI1", "Projection": {"ProjectionType": "ALL"},
+                                 "KeySchema": [{"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                                               {"AttributeName": "GSI1SK", "KeyType": "RANGE"}]}],
+    )
+    dynamo_store = DynamoStore("wsh2", client=ddb)
 
     issue = Issue(location_id="mess-ramp", category="slippery_surface", title="t")
     dynamo_store.put_issue(issue)

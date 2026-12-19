@@ -53,6 +53,7 @@ The AI is **Google Gemini** (flash-lite models). It turns a messy report into a 
 - **The agent never guesses.** Answers cite the saved reports they came from, and remembered place names are only ever suggestions.
 - **It keeps working when the AI doesn't.** The agent tries four Gemini models in turn; a model that hits its limit rests while the others answer, and repeat requests reuse the AI's earlier answer for 10 minutes. If none answers within seconds, a rule-based agent takes over. The page always shows which one answered: "AI draft · Google Gemini" or "Draft by rules". The rule-based agent understands Hinglish, several actions in one report, and vague times, and it passes the same 18-case eval as Gemini ([backend/eval](backend/eval/bedrock_eval.py)).
 - **Safe on a bad network.** Pressing Save twice, or retrying after a dropped connection, never creates duplicates. When a reply never arrives, the app keeps the report on screen and says so.
+- **Fast on a phone.** The issue cards appear in about 0.2 s and the AI summary fills in after (it used to wait about 3 s for the AI). A handover reads the database 4 times instead of 9, and resolved issues that haven't changed aren't read at all. Every request logs its database and AI time (without logging any report text), and returns it in a `Server-Timing` header.
 - **Safe with several workers at once.** Conditional writes plus automatic retry mean six people updating the same issue at once all get saved, in order.
 
 ## Run locally (no AWS needed)
@@ -71,7 +72,7 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-176 tests cover:
+181 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;

@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `176 passed`.
+Expected result: `181 passed`.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 
@@ -144,6 +144,7 @@ place names)  encrypted)            answers)
 | `llm.py` | The AI layer: carefully written instructions for three jobs (draft a record, write a handover summary, answer a question). It calls Google Gemini, trying four fast models in turn (a model over its limit rests while the others answer, and repeat requests reuse the earlier answer for 10 minutes); `RuleBasedLLM` is the backup that does the same three jobs with hand-written rules. (The code also has an Amazon Bedrock path, tried first, which AWS hasn't enabled for this account.) |
 | `service.py` | The business logic tying it all together: draft, confirm and save, change status, build the handover, answer questions. Everything important happens here. |
 | `duplicates.py` | Decides whether a new report is the same problem as an open issue at that place: a similarity score (same specific condition, shared words, "again"/"still"), thresholds (70% same, 45–70% maybe, below that different), and the AI compares descriptions on close calls. Always a suggestion with a reason. |
+| `metrics.py` | Per-request timings: one log line per request with total, database and AI time, call counts and AI cache hits. It never logs report text, questions or names. The same numbers go to the browser in a `Server-Timing` header. |
 | `memory.py` | The agent's long-term memory of place nicknames, stored in DynamoDB (or in plain memory on a laptop). |
 | `api.py` | The Lambda entry point. It reads the web request, sends it to the right function in `service.py`, and turns errors into clean messages. It also answers the 5-minute keep-warm ping. |
 | `seed.py` | Loads the demo scenario into a store. |
