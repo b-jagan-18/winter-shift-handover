@@ -4,6 +4,8 @@ Winter Hacks 2026 (WeMakeDevs × AWS Builder Center) · theme: winter and the fe
 
 **Live demo:** https://main.d1tuesire5nrii.amplifyapp.com (works on any phone, no sign-in)
 
+**Demo video (2:47):** https://youtu.be/_-cTghkBEX0
+
 <img src="docs/img/phone-handover.jpg" alt="The start-of-shift handover on a phone: a summary for the incoming crew, then open issues with the latest action, the remaining concern and suggested checks" width="300" align="right">
 
 Winter problems outlast a shift. A night crew salts an icy entrance and goes home; by morning it is slippery again, and the next crew doesn't know it was ever treated. Geysers fail, pipes freeze, fog rolls into the loading bay, and the details live in someone's head or a WhatsApp scroll.

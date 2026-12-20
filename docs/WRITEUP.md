@@ -2,7 +2,7 @@
 
 > If the submission form has a word limit, use the 100-word version at the bottom.
 
-**Live app:** https://main.d1tuesire5nrii.amplifyapp.com · **Code:** https://github.com/b-jagan-18/winter-shift-handover · **Video:** [link]
+**Live app:** https://main.d1tuesire5nrii.amplifyapp.com · **Code:** https://github.com/b-jagan-18/winter-shift-handover · **Video:** https://youtu.be/_-cTghkBEX0
 
 ## The problem
 
