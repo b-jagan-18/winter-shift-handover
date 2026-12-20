@@ -12,8 +12,8 @@ Parameters:
     Default: ap-south-1
   AllowedOrigin:
     Type: String
-    Default: "*"
-    Description: Set to the frontend URL after it is hosted
+    Default: "https://main.d1tuesire5nrii.amplifyapp.com"
+    Description: The only website allowed to call the API from a browser (the hosted frontend)
   AgentMemoryId:
     Type: String
     Default: ""
