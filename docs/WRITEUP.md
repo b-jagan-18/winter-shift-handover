@@ -58,7 +58,7 @@ Everything runs on AWS and is defined in a single AWS SAM template:
 - **Access:** the API answers browser calls only from the app's own website and is rate-limited. There is no sign-in yet, which is fine for this fictional demo; a real campus would add crew sign-in (for example Amazon Cognito) before going live.
 - **Bad networks:** pressing Save twice, or retrying after a dropped connection, never creates duplicates.
 - **Testing:**
-  - 243 automated tests;
+  - 244 automated tests;
   - an 18-case AI evaluation of realistic, messy winter reports, on which Gemini and the rule-based backup both score 18/18;
   - a 12-case duplicate-detection evaluation (same problem or a different one), 12/12 with the AI and with similarity alone;
   - a full live demo run;

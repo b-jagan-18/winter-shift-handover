@@ -64,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m pytest -q
 ```
 
-Expected result: `243 passed`. One of them runs the page logic tests in `frontend/tests` with Node (`node --test frontend/tests/logic.test.js`); it is skipped if Node isn't installed.
+Expected result: `244 passed`. One of them runs the page logic tests in `frontend/tests` with Node (`node --test frontend/tests/logic.test.js`); it is skipped if Node isn't installed.
 
 ### Option D: deploy changes to AWS (only the builder does this)
 

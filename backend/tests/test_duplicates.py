@@ -220,3 +220,14 @@ def test_place_check_rejects_unknown_place(seeded):
     svc, _ = seeded
     with pytest.raises(ValidationError):
         _place(svc, "nowhere", "Ice", "slippery_surface")
+
+
+def test_still_about_another_condition_is_not_continuing_evidence():
+    """Live: the AI wrote the concern "Still wet"; the explanation claimed the ice was back or continuing."""
+    report = "North Entrance floor is wet after cleaning. No ice on the steps. The North Entrance floor is wet after cleaning. Still wet"
+    d = dup.score_details(report, ICE)
+    assert dup.decide(d["similarity"]) == "new"
+    assert "back or continuing" not in d["reason"], d["reason"]
+    # but "still" about the same condition is still evidence
+    assert "both describe ice" in dup.score_details("steps still icy", ICE)["reason"]
+    assert "back or continuing" in dup.score("it's back again", ICE)[1]

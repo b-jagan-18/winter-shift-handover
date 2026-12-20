@@ -160,7 +160,9 @@ def _score(report_text, issue_text, place_words, same_type) -> tuple[float, str,
         reason = f"the report says there is no {_and(gone)}; that issue is about {_and(ic)}"
     else:
         reason = "same place and type" if same_type else "same place"
-    if CONTINUING_RE.search(report_text or "") and not (clears or (gone and not rc)):
+    # "Again"/"still" is evidence only about the same condition (or when the report names none):
+    # "still wet" in a wet-floor report says nothing about an ice issue.
+    if CONTINUING_RE.search(report_text or "") and (shared or not rc) and not (clears or (gone and not rc)):
         s += 0.15
         if not shared:
             reason += "; the report says it's back or continuing"
