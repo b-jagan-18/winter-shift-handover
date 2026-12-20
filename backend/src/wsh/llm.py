@@ -328,19 +328,41 @@ class OpenAICompatibleModel:
         self.timeout_s = timeout_s
         self._opener = opener  # tests inject a fake HTTP call
         self._down: dict[str, float] = {}  # model -> skip until (monotonic): one limited model doesn't stop the rest
+        self._key_at = 0.0
+
+    KEY_REFRESH_S = 60.0
 
     def _api_key(self) -> str:
-        if not self._key and self.key_param:
-            import boto3
-
-            ssm = boto3.client("ssm")
-            self._key = ssm.get_parameter(Name=self.key_param, WithDecryption=True)["Parameter"]["Value"].strip()
+        # A key kept in SSM is read again every minute, so a new key (scripts/set_ai_key.ps1) is used by
+        # warm servers too. A new key has its own limits, so models resting under the old key are tried again.
+        if self.key_param and (not self._key or time.monotonic() - self._key_at >= self.KEY_REFRESH_S):
+            try:
+                new = self._read_key()
+            except Exception:  # noqa: BLE001 - keep the key we have if SSM can't be reached
+                if not self._key:
+                    raise
+            else:
+                if self._key and new != self._key:
+                    self._down.clear()
+                self._key = new
+            self._key_at = time.monotonic()
         if not self._key:
             raise RuntimeError(f"no API key for {self.name}")
         return self._key
 
+    def _read_key(self) -> str:
+        import boto3
+
+        ssm = boto3.client("ssm")
+        return ssm.get_parameter(Name=self.key_param, WithDecryption=True)["Parameter"]["Value"].strip()
+
     def complete(self, system: str, user: str) -> dict:
         errors = []
+        if self.key_param:
+            try:
+                self._api_key()  # pick up a new key (and clear old rests) before deciding who is resting
+            except Exception:  # noqa: BLE001 - reported by the model call below
+                pass
         now = time.monotonic()
         for model in self.models:
             if now < self._down.get(model, 0):

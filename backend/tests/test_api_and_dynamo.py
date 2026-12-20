@@ -442,3 +442,44 @@ def test_one_bad_answer_does_not_pause_the_ai_for_the_next_request():
     llm = BedrockLLM(model_id="x", client=_Refused(), backup=backup)
     assert llm.extract_report("first report")["engine"] == "rules"  # two bad answers: rules this time
     assert llm.extract_report("Mess ramp icy")["engine"] == "gemini"  # but the AI is tried again at once
+
+
+def test_new_key_in_ssm_is_picked_up_and_clears_rests(monkeypatch):
+    """A warm server uses a key saved later with set_ai_key.ps1, and gives every model a fresh try."""
+    import urllib.error
+
+    from wsh.llm import OpenAICompatibleModel
+
+    saved = {"key": "old"}
+    tried = []
+
+    def opener(req, timeout):
+        tried.append(req.headers["Authorization"])
+        if req.headers["Authorization"] == "Bearer old":
+            raise urllib.error.HTTPError(req.full_url, 429, "daily quota", {}, None)
+        return json.dumps({"choices": [{"message": {"content": '{"ok": true}'}}]}).encode()
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "a,b", key_param="/p", opener=opener)
+    monkeypatch.setattr(m, "_read_key", lambda: saved["key"])
+    with pytest.raises(RuntimeError):
+        m.complete("s", "u")
+    assert m.all_resting()
+    saved["key"] = "new"
+    m._key_at -= m.KEY_REFRESH_S  # a minute later
+    assert m.complete("s", "u") == {"ok": True}
+    assert tried[-1] == "Bearer new" and not m.all_resting()
+
+
+def test_key_kept_when_ssm_cannot_be_reached(monkeypatch):
+    from wsh.llm import OpenAICompatibleModel
+
+    m = OpenAICompatibleModel("gemini", "https://example.test/v1", "a", key_param="/p",
+                              opener=lambda req, timeout: json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode())
+    monkeypatch.setattr(m, "_read_key", lambda: "k1")
+    assert m._api_key() == "k1"
+
+    def down():
+        raise OSError("network")
+    monkeypatch.setattr(m, "_read_key", down)
+    m._key_at -= m.KEY_REFRESH_S
+    assert m._api_key() == "k1"
