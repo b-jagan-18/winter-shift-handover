@@ -58,12 +58,12 @@ Everything runs on AWS and is defined in a single AWS SAM template:
 - **Access:** the API answers browser calls only from the app's own website and is rate-limited. There is no sign-in yet, which is fine for this fictional demo; a real campus would add crew sign-in (for example Amazon Cognito) before going live.
 - **Bad networks:** pressing Save twice, or retrying after a dropped connection, never creates duplicates.
 - **Testing:**
-  - 205 automated tests;
+  - 243 automated tests;
   - an 18-case AI evaluation of realistic, messy winter reports, on which Gemini and the rule-based backup both score 18/18;
   - a 12-case duplicate-detection evaluation (same problem or a different one), 12/12 with the AI and with similarity alone;
   - a full live demo run;
   - a stress test of 30 messy reports and 32 questions (Hinglish, typos, dates, off-topic questions), which now passes in full;
-  - real-phone testing by our tester, who found real bugs: place recognition, issue categories, whole-campus and date questions in Ask, "low visibility" being read as low supplies, and an outdated draft staying on screen after the report was edited.
+  - real-phone testing by our tester, who found real bugs: place recognition, issue categories, whole-campus and date questions in Ask, "low visibility" being read as low supplies, an outdated draft staying on screen after the report was edited, a report saying "no ice" being matched to the ice issue, Share copying an older handover, and the "Add to" suggestion not following a changed location.
 
   Every one was fixed, with the tester's examples added as permanent tests.
 

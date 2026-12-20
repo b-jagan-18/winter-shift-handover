@@ -11,11 +11,12 @@ if (Test-Path $zip) { Remove-Item $zip }
 $stage = Join-Path $env:TEMP "wsh-frontend-stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 Copy-Item -Recurse (Join-Path $root "frontend") $stage
+Remove-Item -Recurse -Force (Join-Path $stage "tests")  # page logic tests stay in the repo, not on the site
 $version = Get-Date -Format "yyyyMMddHHmmss"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $index = Join-Path $stage "index.html"
 $html = [IO.File]::ReadAllText($index, $utf8)
-foreach ($name in @("style.css", "config.js", "app.js")) {
+foreach ($name in @("style.css", "config.js", "logic.js", "app.js")) {
     $base = [IO.Path]::GetFileNameWithoutExtension($name)
     $ext = [IO.Path]::GetExtension($name)
     $versioned = "$base.$version$ext"

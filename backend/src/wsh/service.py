@@ -238,24 +238,7 @@ class HandoverService:
         missing = []
         if resolution.status != "matched":
             missing.append("location")
-        links = []
-        for cand in location["candidates"]:
-            for issue in self.store.list_issues():
-                if issue.location_id != cand["location_id"]:
-                    continue
-                same_kind = issue.category == extraction.get("category")
-                if issue.status != "resolved" or same_kind:
-                    links.append({
-                        "issue_id": issue.issue_id,
-                        "title": issue.title,
-                        "status": issue.status,
-                        "location_name": self.locations.name_of(issue.location_id),
-                        "category": issue.category,
-                        "report_count": issue.report_count,
-                        "same_category": same_kind,
-                        "would_reopen": issue.status == "resolved",
-                    })
-        links.sort(key=lambda link: (not link["same_category"], link["status"] == "resolved"))
+        links = self._links([c["location_id"] for c in location["candidates"]], extraction.get("category"))
         place_known = resolution.location_id or (remembered[0]["location_id"] if len({r["location_id"] for r in remembered}) == 1
                                                  else resolution.suggested_id)
         duplicate = self._duplicate_check(text, extraction, links, place_known) if place_known else None
@@ -275,6 +258,44 @@ class HandoverService:
             "llm": getattr(self.llm, "name", "unknown"),
         }
 
+    def _links(self, location_ids: list[str], category: str | None) -> list[dict]:
+        """Issues a report at these places could join: every unresolved one, and resolved ones of the same
+        type (joining those reopens them). Same type first, then open before resolved."""
+        links = []
+        issues = self.store.list_issues()
+        for loc_id in location_ids:
+            for issue in issues:
+                if issue.location_id != loc_id:
+                    continue
+                same_kind = issue.category == category
+                if issue.status != "resolved" or same_kind:
+                    links.append({
+                        "issue_id": issue.issue_id,
+                        "title": issue.title,
+                        "status": issue.status,
+                        "location_name": self.locations.name_of(issue.location_id),
+                        "category": issue.category,
+                        "report_count": issue.report_count,
+                        "same_category": same_kind,
+                        "would_reopen": issue.status == "resolved",
+                    })
+        links.sort(key=lambda link: (not link["same_category"], link["status"] == "resolved"))
+        return links
+
+    def check_place(self, payload: dict) -> dict:
+        """The worker chose a different place on the review form: that place's issues and the duplicate
+        check for it, with the same rules as the draft and the report as the worker has edited it."""
+        location_id = payload.get("location_id")
+        if not isinstance(location_id, str) or not self.locations.get(location_id):
+            raise ValidationError("unknown location_id")
+        text = _clean_text(payload.get("text") or "")
+        category = payload.get("category")
+        extraction = {"category": category, "observation": str(payload.get("observation") or "")[:2000],
+                      "remaining_concern": str(payload.get("remaining_concern") or "")[:2000]}
+        links = self._links([location_id], category)
+        return {"location_id": location_id, "link_candidates": links,
+                "duplicate": self._duplicate_check(text, extraction, links, location_id)}
+
     def _duplicate_check(self, text: str, extraction: dict, links: list[dict], place_id: str) -> dict | None:
         """Same problem as an open issue here, or a different one? Scores every open issue of the same type
         at the place, asks the AI on close calls, and applies the thresholds in duplicates.py."""
@@ -289,9 +310,9 @@ class HandoverService:
         for link in same:
             ups = sorted(self.store.list_updates(link["issue_id"]), key=lambda u: u.created_at)[-3:]
             history = " ".join([link["title"]] + [f"{u.observation} {u.remaining_concern}" for u in ups])
-            sim, why = dup.score(report, history, place_words, same_type=link["same_category"])
-            scored.append({"issue_id": link["issue_id"], "title": link["title"], "similarity": sim, "reason": why,
-                           "_history": [u.observation for u in ups]})
+            d = dup.score_details(report, history, place_words, same_type=link["same_category"])
+            scored.append({"issue_id": link["issue_id"], "title": link["title"], "similarity": d["similarity"],
+                           "reason": d["reason"], "clears": d["clears"], "_history": [u.observation for u in ups]})
         scored.sort(key=lambda c: -c["similarity"])
         method = "similarity"
         top = scored[0]["similarity"]
@@ -313,6 +334,8 @@ class HandoverService:
         best = scored[0]
         return {"decision": dup.decide(best["similarity"]), "issue_id": best["issue_id"], "title": best["title"],
                 "similarity": best["similarity"], "reason": best["reason"], "method": method,
+                # The report says this issue's condition is over ("fog has cleared"): an update, maybe a resolution.
+                "clears": best["clears"],
                 "thresholds": {"likely": dup.LIKELY, "possible": dup.POSSIBLE},
                 "candidates": [{k: c[k] for k in ("issue_id", "title", "similarity")} for c in scored]}
 

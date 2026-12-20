@@ -483,3 +483,12 @@ def test_key_kept_when_ssm_cannot_be_reached(monkeypatch):
     monkeypatch.setattr(m, "_read_key", down)
     m._key_at -= m.KEY_REFRESH_S
     assert m._api_key() == "k1"
+
+
+def test_place_check_over_http(seeded):
+    svc, ids = seeded
+    code, r = call(svc, "POST", "/reports/place", {"text": "Fog again, cones placed", "location_id": "loading-area",
+                                                   "category": "low_visibility"})
+    assert code == 200 and r["duplicate"]["issue_id"] == ids["fog"] and r["location_id"] == "loading-area"
+    code, r = call(svc, "POST", "/reports/place", {"text": "x", "location_id": "nowhere", "category": "other"})
+    assert code == 400

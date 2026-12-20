@@ -36,6 +36,8 @@ const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATUS_LABEL[s] || s)}
 
 let locations = [];
 let draft = null;
+let issuePick = ""; // what the worker chose under "Add to" by hand: "new", "issue", or "" (nothing yet)
+let placeSeq = 0; // location checks: only the newest may change the form
 let issueFilter = "";
 
 // ---------- network ----------
@@ -125,42 +127,33 @@ function statusButtons(i) {
 }
 
 // ---------- start of shift ----------
-let handoverSeq = 0;
-let lastHandover = null;
-async function loadHandover() {
-  const seq = ++handoverSeq;
-  const out = $("#handover-out");
-  if (!out.dataset.loaded) out.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
-  const hours = Number($("#hours").value);
-  try {
-    // Cards first: the issue list comes back in a fraction of a second; the AI summary follows.
-    const cards = await api("POST", "/handover", { hours, summary: false });
-    if (seq !== handoverSeq) return; // a newer refresh has started: never show an older answer
-    out.dataset.loaded = "1";
-    if (!lastHandover) lastHandover = cards;
-    $("#share-handover").hidden = false;
-    renderHandover(cards);
-    setOpenCount(cards.unresolved.length);
-  } catch (err) {
-    if (seq !== handoverSeq) return;
+// Cards first (a fraction of a second), then the AI summary. The loader (logic.js) drops any answer
+// from an older refresh, and what Share sends is always the handover on screen.
+const handover = WSH.createHandoverLoader({
+  fetchCards: (hours) => api("POST", "/handover", { hours, summary: false }),
+  fetchSummary: (hours) => api("POST", "/handover", { hours }),
+  onCards: (h) => { $("#handover-out").dataset.loaded = "1"; $("#share-handover").hidden = false; renderHandover(h); setOpenCount(h.unresolved.length); },
+  onSummary: (h) => { renderHandover(h); setOpenCount(h.unresolved.length); },
+  onSummaryFailed: () => {
+    const box = $("#handover-out .summary");
+    if (box) {
+      box.classList.remove("pending");
+      box.innerHTML = `<div class="label">Summary for the incoming crew</div><span class="muted">The summary isn't available right now. The list below is up to date.</span>`;
+    }
+  },
+  onCardsFailed: (err) => {
+    const out = $("#handover-out");
     if (!out.dataset.loaded) {
       out.innerHTML = `<div class="empty">Couldn't load the handover. ${esc(err.message)}
         <div><button type="button" class="ghost" data-reload="handover">Try again</button></div></div>`;
     }
     toast(out.dataset.loaded ? `${err.message} Showing the last handover you loaded.` : err.message, true);
-    return;
-  }
-  try {
-    const h = await api("POST", "/handover", { hours });
-    if (seq !== handoverSeq) return;
-    lastHandover = h;
-    renderHandover(h);
-    setOpenCount(h.unresolved.length);
-  } catch (err) {
-    if (seq !== handoverSeq) return;
-    const box = $("#handover-out .summary");
-    if (box) box.innerHTML = `<div class="label">Summary for the incoming crew</div><span class="muted">The summary isn't available right now. The list below is up to date.</span>`;
-  }
+  },
+});
+function loadHandover() {
+  const out = $("#handover-out");
+  if (!out.dataset.loaded) out.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+  return handover.load(Number($("#hours").value));
 }
 
 function renderHandover(h) {
@@ -169,7 +162,7 @@ function renderHandover(h) {
   $("#handover-out").innerHTML = `
     <div class="summary${h.summary_pending ? " pending" : ""}"><div class="label">Summary for the incoming crew${engineName(h.engine) ? ` · AI: ${esc(engineName(h.engine))}` : ""}</div>${h.summary_pending
       ? `<span class="muted"><span class="spin" aria-hidden="true"></span>Writing the summary… the list below is already up to date.</span>`
-      : esc(h.summary)}</div>
+      : h.summary_failed ? `<span class="muted">The summary isn't available right now. The list below is up to date.</span>` : esc(h.summary)}</div>
     <h3>Still needs attention <span class="muted">(${h.unresolved.length})</span></h3>
     ${h.unresolved.map((i) => `<article class="card cat-${esc(i.category)}">
       <div class="card-head"><span class="cat" aria-hidden="true">${CATEGORY_ICON[i.category] || "📝"}</span>
@@ -190,22 +183,10 @@ function renderHandover(h) {
 $("#make-handover").addEventListener("click", (e) => busy(e.currentTarget, loadHandover));
 
 // ---------- share the handover (crews pass it on in their WhatsApp group) ----------
-function handoverText(h) {
-  const checks = (id) => h.suggested_checks.filter((c) => c.issue_id === id);
-  const lines = [`❄️ *Shift handover* · Pine Ridge Campus`, `${when(h.generated_at)} · from ${author()}`, ""];
-  if (h.summary) lines.push(h.summary, ""); // shared before the AI summary arrives: the list alone
-  if (h.unresolved.length) {
-    lines.push(`*Still needs attention (${h.unresolved.length})*`);
-    h.unresolved.forEach((i, n) => {
-      lines.push(`${n + 1}. ${CATEGORY_ICON[i.category] || "📝"} *${i.title}*: ${i.location_name} (${STATUS_LABEL[i.status] || i.status}, reported ${i.report_count}×)`);
-      if (i.last_action) lines.push(`   Latest action: ${i.last_action}`);
-      if (i.last_concern) lines.push(`   ⚠️ Concern: ${i.last_concern}`);
-      checks(i.issue_id).forEach((c) => lines.push(`   ➜ ${c.check}`));
-    });
-  } else lines.push("✅ Nothing open.");
-  lines.push("", `${h.recent_changes.length} update${h.recent_changes.length === 1 ? "" : "s"} in the last ${$("#hours").value} h.`, `Full history: ${location.origin}${location.pathname}`);
-  return lines.join("\n");
-}
+const handoverText = (h) => WSH.handoverText(h, {
+  icons: CATEGORY_ICON, labels: STATUS_LABEL, when, from: author(), hours: $("#hours").value,
+  url: `${location.origin}${location.pathname}`,
+});
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
   const ta = Object.assign(document.createElement("textarea"), { value: text });
@@ -217,8 +198,9 @@ async function copyText(text) {
   return ok;
 }
 $("#share-handover").addEventListener("click", async () => {
-  if (!lastHandover) return;
-  const text = handoverText(lastHandover);
+  const h = handover.shareable();
+  if (!h) return;
+  const text = handoverText(h);
   if (navigator.share && matchMedia("(pointer: coarse)").matches) {
     try { await navigator.share({ title: "Shift handover", text }); return; }
     catch (err) { if (err.name === "AbortError") return; } // closed the share sheet: nothing to do
@@ -371,36 +353,16 @@ function renderDraft() {
       ? `Looks like <b>${esc(sugg.name)}</b> (you wrote "${esc(sugg.matched)}"). It's selected below: check it.`
       : `This could be ${loc.candidates.map((c) => `<b>${esc(c.name)}</b>`).join(" or ")}. Choose the right location.`);
   }
-  const same = draft.link_candidates.filter((l) => l.same_category && !l.would_reopen);
-  const reopen = draft.link_candidates.find((l) => l.same_category && l.would_reopen);
-  const saysAgain = /\b(again|back|returned|came back)\b/i.test(draft.source_text);
-  const placeKnown = !!(loc.location_id || draft.suggested_location_id);
-  let preselect = placeKnown ? same[0]?.issue_id || "" : "";
-  const dupe = placeKnown ? draft.duplicate : null;
-  if (dupe) {
-    // Duplicate check: same problem as an open issue here, or a different one? Always a suggestion.
-    const pct = Math.round(dupe.similarity * 100);
-    const how = dupe.method === "ai" ? "AI check" : "match";
-    if (dupe.decision === "likely") {
-      preselect = dupe.issue_id;
-      notes.push(`Same problem as <b>${esc(dupe.title)}</b> (${pct}% ${how}: ${esc(dupe.reason)}). It will be added to that issue's history.`);
-    } else if (dupe.decision === "possible") {
-      preselect = dupe.issue_id;
-      notes.push(`Might be the same problem as <b>${esc(dupe.title)}</b> (${pct}% ${how}: ${esc(dupe.reason)}). Check "Add to": choose "A new issue" if it's different.`);
-    } else {
-      preselect = "";
-      notes.push(`Looks like a <b>different problem</b> from ${esc(dupe.title)} (${pct}% ${how}: ${esc(dupe.reason)}), so it will start a new issue. Choose that issue under "Add to" if it's the same.`);
-    }
-  } else if (same.length && placeKnown) notes.push(`This looks like a follow-up to <b>${esc(same[0].title)}</b>. It will be added to that issue's history.`);
-  else if (same.length) notes.push(`If it's ${esc(same[0].location_name)}, this may be a follow-up to <b>${esc(same[0].title)}</b>: choose it under "Add to".`);
-  else if (reopen && saysAgain && placeKnown) {
-    preselect = reopen.issue_id;
-    notes.push(`You said it's back, so this will <b>reopen "${esc(reopen.title)}"</b> and keep its history. Choose "A new issue" if it's something different.`);
-  } else if (reopen) notes.push("A resolved issue of this kind exists here. Choose it under \"Add to\" to reopen it, or keep \"A new issue\".");
+  const placeId = loc.location_id || draft.suggested_location_id || "";
+  issuePick = ""; // a fresh draft: nothing chosen by hand yet
+  const choice = WSH.linkChoice({ dupe: placeId ? draft.duplicate : null, links: draft.link_candidates,
+    placeName: locations.find((l) => l.location_id === placeId)?.name || "", sourceText: draft.source_text }, esc);
+  const preselect = choice.preselect;
   // Low supplies are part of the same story (the concern, and a handover check), so they need no separate report.
   const others = (ex.also_mentions || []).filter((c) => c !== ex.category && c !== "supplies" && CATEGORIES[c]);
   if (others.length) notes.push(`Your report also mentions <b>${others.map((c) => esc(CATEGORIES[c].toLowerCase())).join(", ")}</b>. Save this one, then report that separately so each problem keeps its own history.`);
   $("#review-notes").innerHTML = notes.map((n) => `<p class="note">${n}</p>`).join("");
+  setLinkNote(choice.note);
 
   fillSelect($("#f-location"), [["", "Choose a location…"], ...locations.map((l) => [l.location_id, l.name])],
     loc.location_id || draft.suggested_location_id || "");
@@ -408,9 +370,7 @@ function renderDraft() {
   const teach = !loc.location_id && !remembered.length && !!draft.place_phrase;
   $("#phrase-row").hidden = !teach;
   $("#f-phrase").value = teach ? draft.place_phrase : "";
-  fillSelect($("#f-issue"), [["", "A new issue"], ...draft.link_candidates.map((l) =>
-    [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])],
-    preselect);
+  fillSelect($("#f-issue"), issueOptions(draft.link_candidates), preselect);
   fillSelect($("#f-category"), Object.entries(CATEGORIES), ex.category in CATEGORIES ? ex.category : "other");
   const linked = draft.link_candidates.find((l) => l.issue_id === preselect);
   if (linked && linked.category in CATEGORIES) $("#f-category").value = linked.category; // a follow-up keeps its issue's type
@@ -424,38 +384,55 @@ function renderDraft() {
 }
 
 $("#f-issue").addEventListener("change", () => {
+  issuePick = $("#f-issue").value ? "issue" : "new"; // chosen by hand: a later location check won't undo it
   const link = draft?.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
   if (!link) return;
   const loc = locations.find((l) => l.name === link.location_name);
   if (loc) $("#f-location").value = loc.location_id;
   $("#f-category").value = link.category;
 });
-// The worker picked the place by hand: offer that place's existing issues, so the report joins
-// the right history instead of starting a duplicate.
+
+function issueOptions(links) {
+  return [["", "A new issue"], ...links.map((l) =>
+    [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])];
+}
+function setLinkNote(html, muted) {
+  $("#link-note")?.remove();
+  if (html) $("#review-notes").insertAdjacentHTML("beforeend", `<p class="note${muted ? " muted" : ""}" id="link-note">${html}</p>`);
+}
+
+// The worker picked the place by hand: run the same duplicate check as the draft for that place, with the
+// report as edited. Until it answers, the old place's suggestion is gone and nothing is chosen for them.
 $("#f-location").addEventListener("change", async () => {
   if (!draft) return;
-  const forDraft = draft;
-  const loc = locations.find((l) => l.location_id === $("#f-location").value);
-  const current = draft.link_candidates.find((l) => l.issue_id === $("#f-issue").value);
-  if (current && loc && current.location_name !== loc.name) $("#f-issue").value = ""; // a different place is a different issue
-  if (!loc) return;
-  let all;
-  try { all = await api("GET", "/issues"); } catch { return; } // keep the form as it is
-  if (draft !== forDraft || $("#f-location").value !== loc.location_id) return; // the worker moved on
-  const category = $("#f-category").value;
-  const here = all.filter((i) => i.location_name === loc.name && (i.status !== "resolved" || i.category === category))
-    .map((i) => ({ issue_id: i.issue_id, title: i.title, status: i.status, location_name: i.location_name,
-      category: i.category, report_count: i.report_count, same_category: i.category === category, would_reopen: i.status === "resolved" }))
-    .sort((a, b) => (b.same_category - a.same_category) || (a.would_reopen - b.would_reopen));
-  draft.link_candidates = here;
-  const pick = here.find((l) => l.same_category && !l.would_reopen);
-  fillSelect($("#f-issue"), [["", "A new issue"], ...here.map((l) =>
-    [l.issue_id, `${l.title} (${STATUS_LABEL[l.status] || l.status}${l.would_reopen ? ", will reopen" : ""})`])], pick?.issue_id || "");
-  $("#link-note")?.remove();
-  if (pick) {
-    $("#review-notes").insertAdjacentHTML("beforeend",
-      `<p class="note" id="link-note">${esc(loc.name)} already has an open issue of this kind: <b>${esc(pick.title)}</b>. This report will be added to its history.</p>`);
+  const forDraft = draft, mine = ++placeSeq;
+  const locId = $("#f-location").value;
+  const loc = locations.find((l) => l.location_id === locId);
+  if (issuePick === "issue") issuePick = ""; // an issue chosen at another place doesn't apply here
+  draft.duplicate = null;
+  draft.link_candidates = [];
+  fillSelect($("#f-issue"), issueOptions([]), "");
+  if (!loc) { setLinkNote(""); return; }
+  setLinkNote(`Checking the issues at ${esc(loc.name)}…`, true);
+  let res;
+  try {
+    res = await api("POST", "/reports/place", {
+      text: forDraft.source_text, location_id: locId, category: $("#f-category").value,
+      observation: $("#f-observation").value.trim(), remaining_concern: $("#f-concern").value.trim(),
+    });
+  } catch (err) {
+    if (mine !== placeSeq || draft !== forDraft || $("#f-location").value !== locId) return;
+    setLinkNote(`Couldn't check the issues at ${esc(loc.name)}. ${esc(err.message)} Choose the location again to retry; otherwise this saves as a new issue.`);
+    return;
   }
+  // A newer choice, a new draft or a different place since: this answer is out of date.
+  if (mine !== placeSeq || draft !== forDraft || $("#f-location").value !== locId) return;
+  draft.link_candidates = res.link_candidates;
+  draft.duplicate = res.duplicate;
+  const choice = WSH.linkChoice({ dupe: res.duplicate, links: res.link_candidates, placeName: loc.name,
+    sourceText: forDraft.source_text, keepNew: issuePick === "new" }, esc);
+  fillSelect($("#f-issue"), issueOptions(res.link_candidates), choice.preselect);
+  setLinkNote(choice.note);
 });
 
 $("#discard").addEventListener("click", () => { $("#review").hidden = true; draft = null; });

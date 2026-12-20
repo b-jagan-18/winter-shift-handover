@@ -73,13 +73,15 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 cd backend; ..\.venv\Scripts\python -m pytest -q
 ```
 
-205 tests cover:
+243 tests cover:
 - extraction, including Hinglish and injection attempts;
 - grounding and place matching;
 - the place-name memory;
 - concurrent updates and idempotency;
 - DynamoDB, using moto;
-- API errors and the fall-back from the AI to the rules.
+- API errors and the fall-back from the AI to the rules;
+- duplicate detection that reads negation ("no ice on the steps", "fog has cleared", "barf nahi hai");
+- the page logic for Share and the "Add to" choice (`frontend/tests`, run with Node's built-in test runner when Node is installed).
 
 A stress test of 30 messy reports and 32 questions (Hinglish, typos, dates, off-topic) also passes in full. Separately, the 18-case agent eval runs from `backend/src` with `python ../eval/bedrock_eval.py` (the AI) or `--rules` (the fallback). Gemini scores 18/18; so do the rules.
 

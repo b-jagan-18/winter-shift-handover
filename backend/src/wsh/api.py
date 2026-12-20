@@ -3,6 +3,8 @@
 Routes:
   GET  /locations
   POST /reports/draft            {text}                -> draft only, nothing saved
+  POST /reports/place            {text, location_id, category, observation, remaining_concern}
+                                 -> that place's issues and the duplicate check, nothing saved
   POST /updates                  {request_id, location_id, category, observation, status, ...}
   GET  /issues?status=open
   GET  /issues/{id}
@@ -78,7 +80,7 @@ def _body(event: dict) -> dict:
 
 
 _ROUTES = [  # (method, path pattern) -> name used in the timing log; ids are never logged
-    ("GET", re.compile(r"^/locations$"), "GET /locations"), ("POST", re.compile(r"^/reports/draft$"), "POST /reports/draft"),
+    ("GET", re.compile(r"^/locations$"), "GET /locations"), ("POST", re.compile(r"^/reports/draft$"), "POST /reports/draft"), ("POST", re.compile(r"^/reports/place$"), "POST /reports/place"),
     ("POST", re.compile(r"^/updates$"), "POST /updates"), ("GET", re.compile(r"^/issues$"), "GET /issues"),
     ("GET", re.compile(r"^/issues/[^/]+$"), "GET /issues/{id}"), ("POST", re.compile(r"^/issues/[^/]+/status$"), "POST /issues/{id}/status"),
     ("POST", re.compile(r"^/handover$"), "POST /handover"), ("POST", re.compile(r"^/ask$"), "POST /ask"),
@@ -118,6 +120,8 @@ def _route(event: dict, service: HandoverService | None) -> dict:
             return _resp(200, [loc.to_dict() for loc in svc.locations.locations])
         if method == "POST" and parts == ["reports", "draft"]:
             return _resp(200, svc.draft_report(_body(event).get("text")))
+        if method == "POST" and parts == ["reports", "place"]:
+            return _resp(200, svc.check_place(_body(event)))
         if method == "POST" and parts == ["updates"]:
             return _resp(201, svc.confirm_update(_body(event)))
         if method == "GET" and parts == ["issues"]:
